@@ -2,10 +2,10 @@
 module.exports = {
   forbidden: [
     {
-      name: 'no-dsh-outside-adapter',
+      name: 'no-dsh-outside-dsh-host',
       severity: 'error',
       comment:
-        'DSH 的 import 只允许出现在 services/dsh/bundle/src/{memory,reflect,orchestrate} 插件入口（docs/15）。domain 内核、协议、schema、薄插件与 MCP 配置必须保持运行时无关。',
+        'DSH 的 import 只允许出现在 services/dsh/**（插件入口与 DSH 适配层，见 docs/15 §3 与 ADR 0005）。domain 内核、packages、冻结的 plugins/ 与 mcp/ 配置必须保持运行时无关。',
       from: { path: '^(packages|plugins|mcp)/|(^|/)domain/' },
       to: { path: '@deepseek-ai' },
     },

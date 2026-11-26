@@ -50,17 +50,19 @@ core/
 │  ├─ profile-web/          # Web：$DSH_HOME/profiles/astronexus-web
 │  └─ Dockerfile
 ├─ packages/{protocol,schema}/
-├─ plugins/                 # 本地 Agent 薄插件（不进镜像）
+├─ vendor/dsh/              # 冻结的 DSH tarball + SHA256SUMS + 依赖快照
+├─ plugins/                 # 冻结（out of scope，见 ADR 0005）
 ├─ mcp/ ops/ docker/
 └─ patches/
 ```
 
 ## DSH
 
-- 版本：`@deepseek-ai/dsh@0.2.1-rc.2`（exact）。
+- 版本：`@deepseek-ai/dsh@0.2.1-rc.2`（**冻结**；产物在 `vendor/dsh/`，镜像校验 sha256 后安装）。
 - Profile：`base + headless + @astronexus/dsh-bundle`；对外 API 阶段换 `sdk` 或追加 `acp`。
-- 插件入口是 `services/dsh/bundle/src/{memory,reflect,orchestrate}`，其余目录禁止 `@deepseek-ai/*`。
-- 升级、patch、fork 门槛：`docs/15-DSH依赖策略.md`。
+- 连动：插件直接用 DSH 的 `ctx` 服务、生命周期事件、client 槽位、preset patch、subagent/ACP。
+- 边界：`services/dsh/**` 可以引用 `@deepseek-ai/*`；`domain/`、`packages/`、`plugins/`、`mcp/` 禁止。
+- 升级、patch、fork 门槛：`docs/15-DSH依赖策略.md`、`docs/adr/0005-freeze-dsh-and-couple.md`。
 
 ## Web
 
@@ -81,6 +83,7 @@ core/
 
 ## 硬约束
 
+- DSH 版本冻结：升级必须走 `docs/15` §4 的 checklist，不允许顺手 `pnpm update`。
 - 反思异步执行，**不进对话热路径**；写入路径不做 LLM、不做 embedding。
 - 知识库（事实类、主动注入）与经验库（过程类、按需检索）分开建模。
 - 委派只面对统一 `agent_id`；ACP / SSH / HTTP 差异由适配层封装。
@@ -95,8 +98,10 @@ core/
 - [x] `astronexus-web` profile、Caddy 示例、隐私开关
 - [x] 本地验证：`dsh plugin add` + `--dump-config` 组合成立
 - [ ] `domain` 内核（SQLite、FTS、ingest）
-- [ ] 三个插件入口与 `cordis.patch.yml` 挂载行
+- [x] `memory` / `reflect` 插件入口与 `cordis.patch.yml` 挂载行
+- [ ] `orchestrate` 插件入口与挂载行
 - [x] 基础镜像 digest 固定（`node:24-bookworm-slim@sha256:c86ecead…`）
+- [x] DSH 0.2.1-rc.2 产物冻结：`vendor/dsh/` tarball + sha256 + 依赖快照
 - [x] 首次 `docker build` 与容器 3080 验证（WSL + Docker Desktop）
 - [x] 主题调色（两轮视觉审查：对比度 / 暗色分层 / 侧栏与输入框）
 - [x] 侧栏品牌槽位：AstroNexus 文字 + 轨道标记（禁用 `ui-brand-official`）
