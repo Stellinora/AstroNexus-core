@@ -119,11 +119,65 @@ export function apply(ctx, config = {}) {
   }, intervalMs);
   if (typeof timer.unref === "function") timer.unref();
 
+  // 一次性会话（dsh headless / CLI）在回合结束后就退出，不会等到 prime 与 interval，
+  // episode 会永远停在 reflected_at = null。两个钩子都不够用：headless 不触发 beforeExit，
+  // 也不发 agent/disposed，而是让事件循环自然耗尽——纯 promise 撑不住进程。
+  // 所以：(a) 回合结束时立刻冲刷，(b) 冲刷期间挂一个真实的 keep-alive 句柄，
+  // 让进程活到这一批真正跑完；跑完立刻清掉，绝不拖住正常退出。
+  let flushing = null;
+  let keepAlive = null;
+  // memory 插件在同一个 turn/end 上是 fire-and-forget 落库，所以「等一个固定延迟」永远在赌：
+  // 赌短了读到空批次，赌长了进程已经退出。改成轮询到 episode 真的出现为止，再冲刷。
+  const waitForPending = async (budgetMs) => {
+    const deadline = Date.now() + budgetMs;
+    while (Date.now() < deadline) {
+      const pending = await episodes.recentUnreflected(1, 1).catch(() => []);
+      if (pending.length > 0) return true;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return false;
+  };
+  const flush = () => {
+    if (flushing) return flushing;
+    keepAlive = setInterval(() => {}, 1000);
+    flushing = (async () => {
+      if (await waitForPending(Number(config.settleMs ?? 2000))) {
+        await tick();
+        // 冲刷成功就收工：prime 定时器（默认 5s）会在 dispose 之后触发，
+        // 那时 llm 适配器已销毁，只会白跑一次 NO_ADAPTER。
+        clearTimeout(prime);
+        clearInterval(timer);
+      }
+    })()
+      .catch((error) => log("flush error", error && error.message ? error.message : error))
+      .finally(() => {
+        if (keepAlive) clearInterval(keepAlive);
+        keepAlive = null;
+        flushing = null;
+      });
+    return flushing;
+  };
+  // memory 插件在同一个 turn/end 上是 fire-and-forget 落库，我们如果立刻 tick 会读到空批次；
+  // 而拖到 dispose 再冲刷时，llm 适配器已经被销毁（NO_ADAPTER）。所以在回合结束后等落库再冲刷。
+  const onTurnEnd = (_session, event) => {
+    if (config.shutdownFlush === false) return;
+    if (!event || event.type !== "turn/end") return;
+    const kick = setTimeout(() => void flush(), 0);
+    if (typeof kick.unref === "function") kick.unref();
+  };
+  if (config.shutdownFlush !== false) {
+    ctx.effect(() => ctx.on("session/event", onTurnEnd));
+  }
+
   ctx.effect(() => () => {
     clearTimeout(prime);
     clearInterval(timer);
+    if (keepAlive) clearInterval(keepAlive);
   });
-  ctx.effect(() => () => {
+  // 只等已经开始的冲刷，绝不在这里新起一个：dispose 阶段 llm 适配器可能已经销毁，
+  // 新起的 tick 会撞上 NO_ADAPTER。等它结束是为了避免 "database is not open"。
+  ctx.effect(() => async () => {
+    if (flushing) await flushing.catch(() => {});
     memory.close().catch(() => {});
     experience.close().catch(() => {});
     episodes.close().catch(() => {});
@@ -165,13 +219,34 @@ export async function reflectOnce(ctx, stores, options = {}) {
       model: selection.model,
       system: REFLECTION_PROMPT,
       messages: [{ role: "user", content: [{ type: "text", text: transcript }] }],
-      temperature: 0.2,
+      // 有些路由（opencode-go）要求按会话路由，缺这个头会直接 400 MissingSessionID。
+      // 反思不是某个会话的一部分，但复用被反思会话的 id 最贴近语义，也便于排障。
+      sessionId: batch[0]?.sessionId ?? `astronexus-reflect-${Date.now()}`,
+      ...(options.temperature === null ? {} : { temperature: options.temperature ?? 0.2 }),
       maxTokens: options.maxOutputTokens ?? 1000,
     });
+    const seen = new Set();
+    let providerError = null;
     for await (const chunk of stream) {
+      // 适配器把传输/路由错误放在 finish 块里而不是抛出：那是 provider 级失败，
+      // 不是「模型吐了空」，绝不能因此消耗 episode 的重试次数。
+      if (chunk && chunk.type === "finish" && chunk.reason && chunk.reason.kind === "error") {
+        providerError = chunk.reason.failure ?? { message: "unknown provider error" };
+      }
+      if (chunk && typeof chunk.type === "string") seen.add(chunk.type);
       if (chunk && chunk.type === "text-delta" && typeof chunk.text === "string") {
         output += chunk.text;
       }
+    }
+    if (providerError) {
+      if (options.debug) {
+        console.error("[astronexus-reflect] provider error:", providerError.message ?? providerError);
+      }
+      return { episodes: batch.length, knowledge: 0, experience: 0, skipped: "llm-error" };
+    }
+    if (options.debug && output.trim() === "") {
+      // 空输出最常见的两种原因：模型只吐了 reasoning（被 maxTokens 截断），或适配器换了块名。
+      console.error("[astronexus-reflect] empty output; chunk types =", [...seen].join(", ") || "(none)");
     }
   } catch (error) {
     if (options.debug) {

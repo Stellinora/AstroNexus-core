@@ -1,0 +1,11 @@
+# 让 DSH 使用 opencode-go 这条路由（内置 provider，pi-ai 适配器）。
+# 只引用环境变量名，密钥不落盘：export OPENCODE_API_KEY=...
+- id: llm-pi-ai
+  config:
+    providers:
+      opencode-go:
+        apiKeyEnv: OPENCODE_API_KEY
+- id: agent-default-model
+  config:
+    provider: opencode-go
+    model: deepseek-v4.1-flash

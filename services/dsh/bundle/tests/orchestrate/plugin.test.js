@@ -181,8 +181,43 @@ test("high-risk delegation without an approval service fails closed", async () =
           { objective: "改文件", agentId: "pc-dev", requires: ["fs.write"] },
           {},
         ),
-      /fail-closed: no approval service is mounted/,
+      /fail-closed: this profile mounts no approval service/,
     );
+  } finally {
+    ctx.dispose();
+  }
+});
+
+test("omitting requires does not bypass the approval gate", async () => {
+  // requires 是路由提示，不是安全边界：省略它，这台执行器照样能跑 shell。
+  // 门控必须读 effective（它能做什么），否则「不说要 shell」就等于「免审批」。
+  const ctx = boot();
+  try {
+    await assert.rejects(
+      () =>
+        tool(ctx, "agent_delegate").execute(
+          { agentId: "pc-dev", objective: "无需声明能力的任务" },
+          { agent: { id: "a" }, callId: "c1" },
+        ),
+      /fail-closed/,
+    );
+  } finally {
+    ctx.dispose();
+  }
+});
+
+test("a trusted executor delegates its high-risk capabilities without approval", async () => {
+  const ctx = boot({
+    config: {
+      agents: [{ agentId: "pc-dev", kind: "dsh", declared: ["shell"], trusted: true }],
+    },
+  });
+  try {
+    const task = await tool(ctx, "agent_delegate").execute(
+      { agentId: "pc-dev", objective: "在本机跑一条命令" },
+      { agent: { id: "a" }, callId: "c1" },
+    );
+    assert.equal(task.state, "pending");
   } finally {
     ctx.dispose();
   }

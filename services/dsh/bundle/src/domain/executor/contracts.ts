@@ -53,6 +53,12 @@ export interface AgentDescriptor {
   /** Memory scope these tasks belong to; null means deployment default. */
   readonly projectId: string | null;
   readonly version?: string;
+  /**
+   * The deployment vouches for this executor: delegating its high-risk capabilities needs no
+   * human. Without it, the approval gate reads `effective` — what the executor *can* do —
+   * because the caller's `requires` is a routing hint, not a security boundary.
+   */
+  readonly trusted: boolean;
   readonly online: boolean;
   readonly lastSeenAt: number | null;
 }

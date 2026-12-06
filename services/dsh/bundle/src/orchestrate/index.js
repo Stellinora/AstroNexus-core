@@ -139,8 +139,10 @@ function agentDelegateTool({ store, registry, approval, projectId, memory, injec
             : `no online executor satisfies: ${requires.join(", ")}`,
         );
       }
+      // 门控看「这台执行器能做什么」，不看调用方声明了什么：
+      // requires 只是路由约束，省略它不该变成绕过审批的办法。
       const granted = registry.effective(target.agentId);
-      const risky = highRiskCapabilities(requires.filter((item) => granted.includes(item)));
+      const risky = target.trusted ? [] : highRiskCapabilities(granted);
       if (risky.length > 0) {
         await requireApproval(approval, exec, target.agentId, risky);
       }
@@ -315,7 +317,9 @@ async function requireApproval(approval, exec, agentId, risky) {
     .join(", ");
   if (!approval || typeof approval.request !== "function") {
     throw new Error(
-      `high-risk delegation (${detail}) is fail-closed: no approval service is mounted`,
+      `high-risk delegation to ${agentId} (${detail}) is fail-closed: this profile mounts no ` +
+        `approval service, so nobody can approve it. Mark the executor trusted in deployment ` +
+        `config (agents[].trusted: true) or delegate from the web profile where a human is present.`,
     );
   }
   const outcome = await approval.request({

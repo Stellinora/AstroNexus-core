@@ -19,6 +19,12 @@ export interface AgentConfig {
   readonly version?: string;
   /** Override the kind-derived default; mostly useful in tests and single-machine setups. */
   readonly online?: boolean;
+  /**
+   * The deployment vouches for this executor, so delegating its high-risk capabilities does not
+   * need a human. `requires` is a routing hint, never a security boundary: what an executor *can*
+   * do is `effective`, and that is what the approval gate reads.
+   */
+  readonly trusted?: boolean;
 }
 
 export interface AgentRegistryOptions {
@@ -48,6 +54,7 @@ export function descriptorFromConfig(
     leaseTtlMs: input.leaseTtlMs ?? options.leaseTtlMs ?? 5 * 60 * 1000,
     projectId: input.projectId ?? null,
     ...(input.version === undefined ? {} : { version: input.version }),
+    trusted: input.trusted === true,
     online: input.online ?? options.onlineByDefault ?? kind === "dsh",
     lastSeenAt: null,
   };

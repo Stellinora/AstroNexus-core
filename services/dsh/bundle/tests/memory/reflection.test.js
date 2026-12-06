@@ -291,3 +291,61 @@ test("parseReflectionOutput handles fences, legacy arrays, and invalid entries",
 
   assert.deepEqual(parseReflectionOutput("not json"), { knowledge: [], experience: [] });
 });
+
+test("a provider error in the finish chunk does not spend an attempt", async () => {
+  // 适配器把路由/传输错误放进 finish 块而不是抛出。那不是「模型吐了空」，
+  // 按空输出处理会把好好的 episode 记成失败，最终被尝试次数上限丢掉。
+  const stores = await createStores();
+  try {
+    await stores.episodes.record({
+      sessionId: "session-a",
+      turn: 1,
+      transcript: [{ role: "user", text: "这个仓库用 pnpm" }],
+      startedAt: 1,
+      endedAt: 2,
+    });
+    const ctx = fakeContext([
+      {
+        type: "finish",
+        reason: { kind: "error", failure: { message: "no adapter registered", code: "NO_ADAPTER" } },
+      },
+    ]);
+    const result = await reflectOnce(ctx, stores, {});
+    assert.equal(result.skipped, "llm-error");
+    const pending = await stores.episodes.recentUnreflected(5, 5);
+    assert.equal(pending.length, 1);
+    assert.equal(pending[0].attempts, 0, "a transport failure must not consume an attempt");
+  } finally {
+    await Promise.all([stores.memory.close(), stores.experience.close(), stores.episodes.close()]);
+  }
+});
+
+test("the reflection call carries a session id for providers that route by session", async () => {
+  const stores = await createStores();
+  try {
+    await stores.episodes.record({
+      sessionId: "session-abc",
+      turn: 1,
+      transcript: [{ role: "user", text: "这个仓库用 pnpm" }],
+      startedAt: 1,
+      endedAt: 2,
+    });
+    let seen;
+    const ctx = {
+      agentDefaultModel: { currentSelection: () => ({ provider: "mock", model: "mock-model" }) },
+      llm: {
+        stream(options) {
+          seen = options;
+          return (async function* () {
+            yield { type: "text-delta", index: 0, text: '{"knowledge":[],"experience":[]}' };
+            yield { type: "finish", reason: "stop" };
+          })();
+        },
+      },
+    };
+    await reflectOnce(ctx, stores, {});
+    assert.equal(seen?.sessionId, "session-abc");
+  } finally {
+    await Promise.all([stores.memory.close(), stores.experience.close(), stores.episodes.close()]);
+  }
+});
