@@ -34,6 +34,46 @@ esac
 command -v docker >/dev/null || die "需要 docker"
 mkdir -p "$CONF_DIR"
 
+# 端口是否可绑定（不看 docker 状态：TIME_WAIT 的套接字不算占用，真监听才算）。
+port_free() {
+  python3 - "$PORT" <<'PY'
+import socket, sys
+sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+try:
+    sock.bind(("0.0.0.0", int(sys.argv[1])))
+except OSError:
+    sys.exit(1)
+finally:
+    sock.close()
+PY
+}
+
+# 占用该端口的容器名（空格分隔）；为空表示不是 docker 容器占的。
+port_holders() {
+  docker ps --filter "publish=$PORT" --format '{{.Names}}' 2>/dev/null | paste -sd' ' -
+}
+
+# ---------- 0. 端口预检：先确认旧实例已停 ----------
+# 踩过的坑：旧实例还活着（换了名字或换了 compose 项目）时，docker run -p 直接失败，
+# 报错淹在构建日志后面，很难看出是端口问题。所以部署一开始就查，且只在构建前查。
+if ! port_free; then
+  holders="$(port_holders)"
+  [ -n "$holders" ] || die "端口 $PORT 被非 docker 进程占用，先停掉它再部署：
+  ss -ltnp 'sport = :$PORT'   或   lsof -i :$PORT
+  或换端口：PORT=3081 bash core/ops/cloud-up.sh"
+  others=""
+  for h in $holders; do [ "$h" = "$CONTAINER" ] || others="$others $h"; done
+  if [ -n "$others" ]; then
+    die "端口 $PORT 被其它实例占用：${others# }（cloud-up 只会替换 $CONTAINER）。先停掉它们再部署：
+  docker ps --filter publish=$PORT          # 看是谁占着
+  docker rm -f <name>                       # 停掉，或
+  docker compose -f $ROOT/docker/compose.yml down
+  或换端口：PORT=3081 bash core/ops/cloud-up.sh"
+  fi
+  log "端口 $PORT 由旧实例 $CONTAINER 占用，起新容器前会先停掉"
+fi
+
 # ---------- 1. 镜像 ----------
 if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
   log "构建镜像 $IMAGE（首次几分钟；从 vendor/dsh 安装并断言版本）"
@@ -88,8 +128,19 @@ yaml += ["    pullTimeoutMs: 15000"]
 (conf / "cloud-extra.yml").write_text("\n".join(yaml) + "\n")
 PY
 
-# ---------- 4. 起容器 ----------
+# ---------- 4. 起容器（先确认旧实例真的停了） ----------
+if docker container inspect "$CONTAINER" >/dev/null 2>&1; then
+  log "停止旧实例 $CONTAINER"
+fi
 docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+for _ in $(seq 1 30); do
+  if port_free; then break; fi
+  sleep 1
+done
+if ! port_free; then
+  holders="$(port_holders)"
+  die "停掉 $CONTAINER 后端口 $PORT 仍被占用（${holders:-非 docker 进程}），未起新容器"
+fi
 docker run -d --name "$CONTAINER" \
   -p "$PORT:3080" \
   -v "$VOLUME:/home/dsh/.dsh" \

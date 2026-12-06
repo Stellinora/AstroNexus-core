@@ -137,12 +137,21 @@ export function apply(ctx, config = {}) {
     }
     return false;
   };
+  const hasPending = async () =>
+    (await episodes.recentUnreflected(1, 1).catch(() => [])).length > 0;
   const flush = () => {
     if (flushing) return flushing;
     keepAlive = setInterval(() => {}, 1000);
     flushing = (async () => {
       if (await waitForPending(Number(config.settleMs ?? 2000))) {
-        await tick();
+        // 一次 tick 只处理一批：多轮会话里后到的 episode 会剩下来，而进程马上就要退出。
+        // 所以循环到没有待处理为止（有上限，避免模型一直产出新的可反思内容）。
+        const budget = Number(config.flushRounds ?? 4);
+        for (let round = 0; round < budget; round += 1) {
+          await tick();
+          // 同一回合的 episode 是异步落库的，紧接着查会看不到；给一个短窗口再决定收工。
+          if (!(await waitForPending(300))) break;
+        }
         // 冲刷成功就收工：prime 定时器（默认 5s）会在 dispose 之后触发，
         // 那时 llm 适配器已销毁，只会白跑一次 NO_ADAPTER。
         clearTimeout(prime);
