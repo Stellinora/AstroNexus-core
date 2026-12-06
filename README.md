@@ -99,7 +99,31 @@ core/
 - [x] 本地验证：`dsh plugin add` + `--dump-config` 组合成立
 - [ ] `domain` 内核（SQLite、FTS、ingest）
 - [x] `memory` / `reflect` 插件入口与 `cordis.patch.yml` 挂载行
-- [ ] `orchestrate` 插件入口与挂载行
+- [x] `orchestrate` 插件入口与挂载行：`ctx.astronexus` 服务、`agent_delegate/status/cancel/list`
+      四工具、执行器花名册注入、租约回收定时器、高危能力审批闸门（缺审批服务即 fail-closed）
+- [x] `executor-gateway`：手机出站长轮询（同一监听、无新端口），token→agentId、`hello/pull/report/event/log`
+- [x] `executor-acp`（**已卸载**）：每台机器一条受监督 ACP 会话；已对真 `dsh --profile acp` 验证握手。
+      只做反连后不再默认挂载，代码保留在 `src/executor/acp/`
+- [x] 反连覆盖电脑：runner 的 `ASTRO_MODE=dsh` 在本机起 `dsh --profile headless`，把答案回推
+- [x] `profile-worker`：执行器专属 profile（无品牌人格、无记忆/反思、无委派工具、无 `ask_user`），
+      真启动验证工具目录 19 个；3 个用例守住它不会被改回「第二个 AstroNexus」
+- [x] 两机联调（Lenovo 当云端 + WSL 当执行器）已跑通：hello → 投放 → 领取 → 本地起 worker →
+      真调一次 `bash` → 上报 `done`；见 `docs/22-两机联调.md`
+- [x] 一键 demo：`bash core/ops/demo/up.sh`（内含假模型，无需任何密钥即可跑通全链路）
+- [x] 安装脚本：`ops/cloud-up.sh`（镜像 + 播种卷 + 执行器登记 + hello 自检）、
+      `ops/executor-install.sh`（两个 worker profile + runner + systemd unit），见 `docs/23-各端安装.md`
+- [x] runner 三种模式：`capability` / `dsh`（每任务起一次）/ `acp`（常驻宿主、热启动；
+      已实测两个任务共用同一份 `dsh --profile worker-acp`）
+- [x] 设备默认离线、`staleAfterMs` 自动转 offline；`event(progress)` 自动落成工作日志
+- [x] 记忆工具 `projectId` 收敛到部署白名单（`allowedProjects` 显式放开）
+- [x] episode 保留期：`episodeRetentionMs`（默认 0 = 全留），只清理已反思的转写
+- [x] 参考设备执行器 `src/executor/device-runner/runner.mjs`：任何有 Node 的机器都能当 `device`，
+      以真实子进程验证「委派 → 领取 → 执行 → 上报」
+- [x] 镜像改为只从 `vendor/dsh` 安装：`sha256sum -c` + `dsh --version` 断言（ADR 0005 §1）
+- [x] 执行器框架契约：`domain/executor/`（`agentId` / 能力声明与风险 / 任务状态机 / 租约 /
+      `TaskStore` 与 `ExecutorClient` 接口）+ 设计见 `docs/20-执行器与任务编排框架.md`
+- [x] `SqliteTaskStore`：单活跃租约、去重重放、领取/续约/上报/取消/回收/deadline，
+      `TaskEvent` 与 `TaskLog` 分两层；12 个用例覆盖并发不变量
 - [x] 基础镜像 digest 固定（`node:24-bookworm-slim@sha256:c86ecead…`）
 - [x] DSH 0.2.1-rc.2 产物冻结：`vendor/dsh/` tarball + sha256 + 依赖快照
 - [x] 首次 `docker build` 与容器 3080 验证（WSL + Docker Desktop）
@@ -107,12 +131,20 @@ core/
 - [x] 侧栏品牌槽位：AstroNexus 文字 + 轨道标记（禁用 `ui-brand-official`）
 - [x] favicon / 页面标题 / manifest / 插件显示名
 - [x] hero “预览版”徽章隐藏
-- [x] 系统提示自述改为 AstroNexus（preset 补丁待真实 key 复验）
+- [x] 系统提示自述改为 AstroNexus（已实机验证）：`includeHarnessIdentity: false` 去掉内置 harness
+      身份行；四个 preset 的 `persona.prefix` 改为**整段重述 `config`** 覆盖——旧的 `preset:`
+      字段不在 Loader 补丁方言里，会被静默忽略（预设 persona 还会遮蔽部署级 `personaPrefix`）。
+      升级 DSH 时按 `--dump-config` 重新生成这四段，见 `bundle/cordis.patch.yml` 顶部说明。
 - [x] `domain/memory` 契约 + SQLite 最小闭环（ingest/retrieve/boot/correct/export）
 - [x] `memory` 插件：`session/event` 入库 + `systemPrompt.context` 注入
 - [x] `memory_search` / `remember` / `correct` / `list` / `forget` / `export` / `stats` 工具
 - [x] 访问频次统计 + 90 天半衰期 + boot 同 kind 内高频优先
+- [x] 检索策略统一到 `domain/search/lexical.ts`：知识点查询按「每词短语 AND」（词序无关，
+      但每个词必须出现，`8080` 不会命中 `3080`），经验情境按三元组 OR + bm25 排序；
+      两个 store 家族与其内存实现共用同一套判定
 - [x] LLM 反思 Worker：蒸馏 fact/preference/decision/workflow/blocker
+- [x] 反思失败不吞 episode：空输出/不可解析 → `attempts + 1` 且保持未反思，
+      连续 `maxReflectionAttempts`（默认 5）次仍失败才放弃，并在 tick 里 warning
 - [x] 经验层 `experience_event` + 反馈闭环 + `experience_*` 工具
 - [x] turn 级 episode + 反思双输出；assistant 原文不再进知识层
 - [x] 经验当轮自动注入（pre-step + runtime-context，2 条/400 字）
