@@ -9,7 +9,8 @@
 #   ... --run      前台直接跑一次（调试用）
 #   ... --uninstall 移除 profile、runner 与 unit
 #
-#   ASTRO_MODEL_PATCH=ops/providers/opencode-go.yml    # 可选：给执行器换模型路由
+#   ASTRO_MODEL_PATCH=ops/providers/opencode-go-acp.yml   # 可选：给执行器换模型路由
+#                                                          （acp 模式要用带 acp 行的那个）
 #
 # 前置：Node >= 24；`dsh --version` 必须是 0.2.1-rc.2（与云端冻结版本一致）。
 # 执行器**不需要**装 AstroNexus bundle，也**不需要** Docker。
