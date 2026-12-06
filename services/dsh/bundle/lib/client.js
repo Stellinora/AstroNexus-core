@@ -74,10 +74,10 @@ body[data-ds-dark-theme] {
 }
 `;
 
-		function BrandMark() {
+		function BrandMark({ size = 24 } = {}) {
 			return jsx("svg", {
-				width: 22,
-				height: 22,
+				width: size,
+				height: size,
 				viewBox: "0 0 24 24",
 				fill: "none",
 				"aria-hidden": true,

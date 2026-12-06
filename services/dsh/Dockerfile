@@ -11,16 +11,32 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends patch ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 
+# 只从 vendored tarball 安装（ADR 0005 §1、docs/15 §2.2）：先校验 sha256，再装本地包，
+# 最后断言 dsh --version 与 ARG 一致。registry 只用于解析 DSH 的第三方传递依赖。
+# 传递依赖尚未 vendor 化（docs/15 §8），因此这一步仍需要网络。
+COPY vendor/dsh /opt/astronexus/vendor/dsh
+
 # 上游部分包带 install scripts；npm 11+ 默认拦截，这里显式放行。
-RUN npm install -g --no-fund --no-audit \
+RUN set -eux; \
+    cd /opt/astronexus/vendor/dsh; \
+    sha256sum -c SHA256SUMS; \
+    npm install -g --no-fund --no-audit \
       --allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,@google/genai,protobufjs \
-      "@deepseek-ai/dsh@${DSH_VERSION}" \
-      "pnpm@12.15.0" \
- && npm cache clean --force
+      ./deepseek-ai-dsh-*.tgz \
+      "pnpm@12.15.0"; \
+    npm cache clean --force
+
+# 冻结断言的运行时一半：tarball 装错版本、或 registry 上有同名包被误装，都在这里失败。
+RUN set -eux; \
+    version="$(dsh --version)"; \
+    [ "$version" = "${DSH_VERSION}" ] || { echo "dsh --version = $version, expected ${DSH_VERSION}" >&2; exit 1; }
 
 WORKDIR /opt/astronexus
 COPY services/dsh/profile ./profile
 COPY services/dsh/profile-web ./profile-web
+# 执行器 profile 也进镜像：同一份镜像可以当云端，也可以当执行器（runner 在 bundle 里）。
+COPY services/dsh/profile-worker ./profile-worker
+COPY services/dsh/profile-worker-acp ./profile-worker-acp
 COPY services/dsh/bundle ./bundle
 COPY services/dsh/brand ./brand
 COPY patches ./patches
