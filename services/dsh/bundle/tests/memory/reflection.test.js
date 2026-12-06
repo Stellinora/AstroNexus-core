@@ -150,6 +150,125 @@ test("reflectOnce dedupes existing knowledge and experience", async () => {
   }
 });
 
+test("reflectOnce keeps episodes when the model streams no text", async () => {
+  const stores = await createStores();
+  try {
+    const episode = await stores.episodes.record({
+      sessionId: "session-d",
+      turn: 1,
+      startedAt: 1,
+      endedAt: 2,
+      transcript: [{ role: "user", text: "生产库密码在 1Password", seq: 1 }],
+    });
+
+    // A provider that emits only reasoning chunks: nothing usable reaches the transcript.
+    const ctx = {
+      agentDefaultModel: { currentSelection: () => ({ provider: "mock", model: "m" }) },
+      llm: {
+        stream() {
+          return (async function* () {
+            yield { type: "reasoning-delta", index: 0, text: "thinking…" };
+            yield { type: "finish", reason: "stop" };
+          })();
+        },
+      },
+    };
+
+    const result = await reflectOnce(ctx, stores);
+    assert.equal(result.skipped, "empty-output");
+    assert.equal(result.knowledge, 0);
+
+    const pending = await stores.episodes.recentUnreflected();
+    assert.equal(pending.length, 1);
+    assert.equal(pending[0]?.episodeId, episode.episodeId);
+    assert.equal(pending[0]?.attempts, 1);
+  } finally {
+    await stores.memory.close();
+    await stores.experience.close();
+    await stores.episodes.close();
+  }
+});
+
+test("reflectOnce retries unparseable output instead of dropping the episode", async () => {
+  const stores = await createStores();
+  try {
+    await stores.episodes.record({
+      sessionId: "session-e",
+      turn: 1,
+      startedAt: 1,
+      endedAt: 2,
+      transcript: [{ role: "user", text: "需要重试", seq: 1 }],
+    });
+
+    const result = await reflectOnce(fakeContext(chunked("sorry, I cannot help with that")), stores);
+    assert.equal(result.skipped, "unparseable");
+    assert.equal(result.abandoned, 0);
+
+    const pending = await stores.episodes.recentUnreflected();
+    assert.equal(pending.length, 1);
+    assert.equal(pending[0]?.attempts, 1);
+  } finally {
+    await stores.memory.close();
+    await stores.experience.close();
+    await stores.episodes.close();
+  }
+});
+
+test("reflectOnce accepts a well-formed empty result and closes the episode", async () => {
+  const stores = await createStores();
+  try {
+    await stores.episodes.record({
+      sessionId: "session-f",
+      turn: 1,
+      startedAt: 1,
+      endedAt: 2,
+      transcript: [{ role: "user", text: "只是打个招呼", seq: 1 }],
+    });
+
+    const result = await reflectOnce(
+      fakeContext(chunked('{"knowledge":[],"experience":[]}')),
+      stores,
+    );
+    assert.equal(result.skipped, undefined);
+    assert.equal(result.knowledge, 0);
+    assert.equal(result.experience, 0);
+    assert.equal((await stores.episodes.recentUnreflected()).length, 0);
+  } finally {
+    await stores.memory.close();
+    await stores.experience.close();
+    await stores.episodes.close();
+  }
+});
+
+test("reflectOnce gives up on an unusable episode after the attempt cap", async () => {
+  const stores = await createStores();
+  try {
+    await stores.episodes.record({
+      sessionId: "session-g",
+      turn: 1,
+      startedAt: 1,
+      endedAt: 2,
+      transcript: [{ role: "user", text: "永远无法蒸馏", seq: 1 }],
+    });
+
+    const junk = fakeContext(chunked("still not json"));
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      const result = await reflectOnce(junk, stores, { maxAttempts: 2 });
+      assert.equal(result.skipped, "unparseable");
+    }
+
+    // Cap reached: the queue moves on, and the abandonment is reportable.
+    const result = await reflectOnce(junk, stores, { maxAttempts: 2 });
+    assert.equal(result.episodes, 0);
+    assert.equal(await stores.episodes.countAbandoned(2), 1);
+    assert.equal((await stores.episodes.recentUnreflected(20, 2)).length, 0);
+  } finally {
+    await stores.memory.close();
+    await stores.experience.close();
+    await stores.episodes.close();
+  }
+});
+
 test("parseReflectionOutput handles fences, legacy arrays, and invalid entries", () => {
   const fenced = parseReflectionOutput(
     '```json\n{"knowledge":[{"kind":"fact","text":"a"},{"kind":"nope","text":"x"}],"experience":[{"situation":"s","lesson":"l"}]}\n```',

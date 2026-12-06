@@ -21,6 +21,7 @@ import type {
   RetrievalHit,
 } from "./contracts.ts";
 import { planMaintenance } from "./maintenance.ts";
+import { matchQuery } from "../search/lexical.ts";
 import { isVisible } from "../scope.ts";
 
 export interface FakeStoreOptions {
@@ -98,7 +99,6 @@ export class FakeMemoryStore implements MemoryStore {
   }
 
   async retrieve(query: RetrieveQuery): Promise<readonly RetrievalHit[]> {
-    const needle = query.text.toLowerCase();
     const limit = query.limit ?? 10;
     const hits: RetrievalHit[] = [];
     for (const event of this.#heads()) {
@@ -106,9 +106,8 @@ export class FakeMemoryStore implements MemoryStore {
       if (!isVisible(event, query.projectId ?? null)) continue;
       if (query.kind && event.kind !== query.kind) continue;
       if (query.sourceRefPrefix && !(event.sourceRef ?? "").startsWith(query.sourceRefPrefix)) continue;
-      const haystack = event.searchText.toLowerCase();
-      if (needle !== "" && !haystack.includes(needle)) continue;
-      const score = needle === "" ? 1 : countOccurrences(haystack, needle);
+      const score = matchQuery(event.searchText, query.text);
+      if (score === 0) continue;
       hits.push({ event, score });
     }
     hits.sort((left, right) => right.score - left.score || right.event.eventTime - left.event.eventTime);
@@ -223,14 +222,4 @@ export class FakeMemoryStore implements MemoryStore {
     );
     return this.#events.filter((event) => !superseded.has(event.eventId));
   }
-}
-
-function countOccurrences(haystack: string, needle: string): number {
-  let count = 0;
-  let index = haystack.indexOf(needle);
-  while (index !== -1) {
-    count += 1;
-    index = haystack.indexOf(needle, index + needle.length);
-  }
-  return count;
 }

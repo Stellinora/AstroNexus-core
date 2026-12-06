@@ -10,6 +10,9 @@ export const name = "astronexus-memory";
 export const inject = ["systemPrompt", "tools"];
 
 const TEXT_BLOCK = "text";
+/** Fallback resolver for callers that mount the tool factories directly in tests. */
+const identityProject = (value, fallback) =>
+  value === undefined || value === null || value === "" ? fallback : String(value);
 const KINDS = ["fact", "preference", "decision", "workflow", "blocker", "reflection"];
 const EXPERIENCE_LIFECYCLES = ["active", "deprecated", "archived"];
 
@@ -29,10 +32,38 @@ export function apply(ctx, config = {}) {
     0,
     Number(config.experienceReinjectAfterTurns ?? 0),
   );
+  // The model may name a project, but only from this deployment's list: otherwise a tool
+  // argument would be a cross-project read/write primitive.
+  const allowedProjects = new Set(
+    [projectId, ...(Array.isArray(config.allowedProjects) ? config.allowedProjects : [])]
+      .filter((value) => typeof value === "string" && value !== ""),
+  );
+  const resolveProjectId = (value, fallback) => {
+    if (value === undefined || value === null || value === "") return fallback;
+    const requested = String(value);
+    if (requested === fallback || allowedProjects.has(requested)) return requested;
+    throw new Error(
+      `projectId "${requested}" is outside this deployment; allowed: ${
+        [...allowedProjects].join(", ") || "(none)"
+      }`,
+    );
+  };
 
   const store = new SqliteMemoryStore(dbPath);
   const experience = new SqliteExperienceStore(dbPath);
   const episodes = new SqliteEpisodeStore(dbPath);
+
+  // Read-mostly handle for sibling plugins (orchestrate builds delegation briefs from it).
+  // One store instance, so the single-writer rule still holds.
+  const memoryService = {
+    store,
+    experience,
+    episodes,
+    projectId,
+    boot: (request) => store.boot(request),
+    searchSync: (query) => experience.searchSync(query),
+  };
+  ctx.effect(() => ctx.provide("astronexusMemory", memoryService));
   let snapshot = store.boot({ tokenBudget, projectId });
   const refresh = () => {
     snapshot = store.boot({ tokenBudget, projectId });
@@ -130,28 +161,29 @@ export function apply(ctx, config = {}) {
     }),
   );
 
-  ctx.effect(() => ctx.tools.register(memorySearchTool(store, projectId)));
+  ctx.effect(() => ctx.tools.register(memorySearchTool(store, projectId, resolveProjectId)));
   ctx.effect(() =>
     ctx.tools.register(
-      memoryRememberTool(store, refresh, { projectId, visibility: defaultVisibility }),
+      memoryRememberTool(store, refresh, { projectId, visibility: defaultVisibility }, resolveProjectId),
     ),
   );
-  ctx.effect(() => ctx.tools.register(memoryCorrectTool(store, refresh, projectId)));
-  ctx.effect(() => ctx.tools.register(memoryListTool(store, projectId)));
+  ctx.effect(() => ctx.tools.register(memoryCorrectTool(store, refresh, projectId, resolveProjectId)));
+  ctx.effect(() => ctx.tools.register(memoryListTool(store, projectId, resolveProjectId)));
   ctx.effect(() => ctx.tools.register(memoryForgetTool(store, refresh)));
   ctx.effect(() => ctx.tools.register(memoryExportTool(store)));
   ctx.effect(() => ctx.tools.register(memoryStatsTool(store)));
-  ctx.effect(() => ctx.tools.register(experienceSearchTool(experience, projectId)));
+  ctx.effect(() => ctx.tools.register(experienceSearchTool(experience, projectId, resolveProjectId)));
   ctx.effect(() =>
     ctx.tools.register(
-      experienceRememberTool(experience, {
-        projectId,
-        visibility: defaultVisibility,
-      }),
+      experienceRememberTool(
+        experience,
+        { projectId, visibility: defaultVisibility },
+        resolveProjectId,
+      ),
     ),
   );
   ctx.effect(() => ctx.tools.register(experienceFeedbackTool(experience)));
-  ctx.effect(() => ctx.tools.register(experienceListTool(experience, projectId)));
+  ctx.effect(() => ctx.tools.register(experienceListTool(experience, projectId, resolveProjectId)));
   ctx.effect(() => ctx.tools.register(experienceExportTool(experience)));
 
   ctx.effect(() => () => {
@@ -227,7 +259,7 @@ export function apply(ctx, config = {}) {
   }
 }
 
-function memorySearchTool(store, defaultProjectId = null) {
+function memorySearchTool(store, defaultProjectId = null, resolveProject = identityProject) {
   return {
     name: "memory_search",
     description: "Search knowledge (facts, preferences, decisions) in long-term memory.",
@@ -236,7 +268,7 @@ function memorySearchTool(store, defaultProjectId = null) {
       properties: {
         query: { type: "string", description: "Search text." },
         kind: { type: "string", enum: KINDS, description: "Restrict to one kind." },
-        projectId: { type: "string", description: "Project scope; defaults to the deployment project." },
+        projectId: { type: "string", description: "Project scope; must be one this deployment serves. Defaults to the deployment project." },
         limit: { type: "number", description: "Maximum hits, default 10." },
       },
       required: ["query"],
@@ -250,7 +282,7 @@ function memorySearchTool(store, defaultProjectId = null) {
       render: (_args, value) => renderText(value),
     },
     execute: async (args) => {
-      const projectId = args.projectId ? String(args.projectId) : defaultProjectId;
+      const projectId = resolveProject(args.projectId, defaultProjectId);
       const hits = await store.retrieve({
         text: String(args.query ?? ""),
         ...(args.kind ? { kind: args.kind } : {}),
@@ -270,7 +302,7 @@ function memorySearchTool(store, defaultProjectId = null) {
   };
 }
 
-function memoryRememberTool(store, refresh, defaults = {}) {
+function memoryRememberTool(store, refresh, defaults = {}, resolveProject = identityProject) {
   return {
     name: "memory_remember",
     description: "Store an explicit knowledge item (fact, preference, decision, workflow, blocker).",
@@ -280,7 +312,7 @@ function memoryRememberTool(store, refresh, defaults = {}) {
         text: { type: "string" },
         kind: { type: "string", enum: KINDS },
         sourceRef: { type: "string" },
-        projectId: { type: "string", description: "Project scope; defaults to the deployment project." },
+        projectId: { type: "string", description: "Project scope; must be one this deployment serves. Defaults to the deployment project." },
         visibility: { type: "string", enum: ["private", "project", "global"] },
       },
       required: ["text"],
@@ -296,7 +328,7 @@ function memoryRememberTool(store, refresh, defaults = {}) {
     execute: async (args) => {
       const text = String(args.text ?? "").trim();
       if (text === "") throw new Error("memory_remember requires non-empty text");
-      const projectId = args.projectId ? String(args.projectId) : (defaults.projectId ?? null);
+      const projectId = resolveProject(args.projectId, defaults.projectId ?? null);
       const visibility = args.visibility ?? defaults.visibility ?? "private";
       const result = await store.ingest({
         kind: args.kind ?? "fact",
@@ -312,7 +344,7 @@ function memoryRememberTool(store, refresh, defaults = {}) {
   };
 }
 
-function memoryCorrectTool(store, refresh, defaultProjectId = null) {
+function memoryCorrectTool(store, refresh, defaultProjectId = null, resolveProject = identityProject) {
   return {
     name: "memory_correct",
     description: "Replace a knowledge item with a corrected version; history is retained.",
@@ -342,7 +374,7 @@ function memoryCorrectTool(store, refresh, defaultProjectId = null) {
     execute: async (args) => {
       const text = String(args.text ?? "").trim();
       if (text === "") throw new Error("memory_correct requires non-empty text");
-      const projectId = args.projectId ? String(args.projectId) : defaultProjectId;
+      const projectId = resolveProject(args.projectId, defaultProjectId);
       const result = await store.correct({
         memoryId: String(args.memoryId),
         payload: { text },
@@ -361,7 +393,7 @@ function memoryCorrectTool(store, refresh, defaultProjectId = null) {
   };
 }
 
-function memoryListTool(store, defaultProjectId = null) {
+function memoryListTool(store, defaultProjectId = null, resolveProject = identityProject) {
   return {
     name: "memory_list",
     description: "List knowledge entries, newest first.",
@@ -390,7 +422,7 @@ function memoryListTool(store, defaultProjectId = null) {
       render: (_args, value) => renderText(value),
     },
     execute: async (args) => {
-      const projectId = args.projectId ? String(args.projectId) : defaultProjectId;
+      const projectId = resolveProject(args.projectId, defaultProjectId);
       const events = await store.list({
         ...(args.kind ? { kind: args.kind } : {}),
         ...(args.includeInactive
@@ -463,7 +495,7 @@ function memoryExportTool(store) {
       render: (_args, value) => renderText(value),
     },
     execute: async (args) => {
-      const limit = Math.min(Math.max(Number(args.limit ?? 200), 1), 1000);
+      const limit = Math.min(Math.max(Number(args.limit ?? 50), 1), 500);
       const lines = [];
       for await (const line of store.exportJsonl()) {
         lines.push(line.trim());
@@ -495,7 +527,7 @@ function memoryStatsTool(store) {
   };
 }
 
-function experienceSearchTool(store, defaultProjectId = null) {
+function experienceSearchTool(store, defaultProjectId = null, resolveProject = identityProject) {
   return {
     name: "experience_search",
     description:
@@ -505,7 +537,7 @@ function experienceSearchTool(store, defaultProjectId = null) {
       properties: {
         situation: { type: "string", description: "Current situation or problem." },
         tags: { type: "array", items: { type: "string" } },
-        projectId: { type: "string", description: "Project scope; defaults to the deployment project." },
+        projectId: { type: "string", description: "Project scope; must be one this deployment serves. Defaults to the deployment project." },
         includeDeprecated: { type: "boolean" },
         limit: { type: "number" },
       },
@@ -517,7 +549,7 @@ function experienceSearchTool(store, defaultProjectId = null) {
       render: (_args, value) => renderText(value),
     },
     execute: async (args) => {
-      const projectId = args.projectId ? String(args.projectId) : defaultProjectId;
+      const projectId = resolveProject(args.projectId, defaultProjectId);
       const hits = await store.search({
         situation: String(args.situation ?? ""),
         ...(Array.isArray(args.tags) ? { tags: args.tags.map(String) } : {}),
@@ -530,7 +562,7 @@ function experienceSearchTool(store, defaultProjectId = null) {
   };
 }
 
-function experienceRememberTool(store, defaults = {}) {
+function experienceRememberTool(store, defaults = {}, resolveProject = identityProject) {
   return {
     name: "experience_remember",
     description:
@@ -546,7 +578,7 @@ function experienceRememberTool(store, defaults = {}) {
         conditions: { type: "array", items: { type: "string" } },
         tags: { type: "array", items: { type: "string" } },
         baseConfidence: { type: "number" },
-        projectId: { type: "string", description: "Project scope; defaults to the deployment project." },
+        projectId: { type: "string", description: "Project scope; must be one this deployment serves. Defaults to the deployment project." },
         visibility: { type: "string", enum: ["private", "project", "global"] },
       },
       required: ["situation", "lesson"],
@@ -560,7 +592,7 @@ function experienceRememberTool(store, defaults = {}) {
       render: (_args, value) => renderText(value),
     },
     execute: async (args) => {
-      const projectId = args.projectId ? String(args.projectId) : (defaults.projectId ?? null);
+      const projectId = resolveProject(args.projectId, defaults.projectId ?? null);
       const visibility = args.visibility ?? defaults.visibility ?? "private";
       const result = await store.remember({
         situation: String(args.situation ?? ""),
@@ -619,7 +651,7 @@ function experienceFeedbackTool(store) {
   };
 }
 
-function experienceListTool(store, defaultProjectId = null) {
+function experienceListTool(store, defaultProjectId = null, resolveProject = identityProject) {
   return {
     name: "experience_list",
     description: "List experience entries, optionally by lifecycle and tags.",
@@ -628,7 +660,7 @@ function experienceListTool(store, defaultProjectId = null) {
       properties: {
         lifecycle: { type: "array", items: { type: "string", enum: EXPERIENCE_LIFECYCLES } },
         tags: { type: "array", items: { type: "string" } },
-        projectId: { type: "string", description: "Project scope; defaults to the deployment project." },
+        projectId: { type: "string", description: "Project scope; must be one this deployment serves. Defaults to the deployment project." },
         limit: { type: "number" },
       },
       additionalProperties: false,
@@ -638,7 +670,7 @@ function experienceListTool(store, defaultProjectId = null) {
       render: (_args, value) => renderText(value),
     },
     execute: async (args) => {
-      const projectId = args.projectId ? String(args.projectId) : defaultProjectId;
+      const projectId = resolveProject(args.projectId, defaultProjectId);
       const events = await store.list({
         ...(Array.isArray(args.lifecycle) ? { lifecycle: args.lifecycle.map(String) } : {}),
         ...(Array.isArray(args.tags) ? { tags: args.tags.map(String) } : {}),
@@ -667,7 +699,7 @@ function experienceExportTool(store) {
       render: (_args, value) => renderText(value),
     },
     execute: async (args) => {
-      const limit = Math.min(Math.max(Number(args.limit ?? 200), 1), 1000);
+      const limit = Math.min(Math.max(Number(args.limit ?? 50), 1), 500);
       const lines = [];
       for await (const line of store.exportJsonl()) {
         lines.push(line.trim());

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { computeConfidence } from "./confidence.ts";
+import { looseMatchScore } from "../search/lexical.ts";
 import { isVisible } from "../scope.ts";
 import type {
   ExperienceDraft,
@@ -251,29 +252,4 @@ function normalizeList(values: readonly string[] | undefined): string[] {
 
 function clamp(value: number): number {
   return Math.min(1, Math.max(0, value));
-}
-
-function countOccurrences(haystack: string, needle: string): number {
-  let count = 0;
-  let index = haystack.indexOf(needle);
-  while (index !== -1) {
-    count += 1;
-    index = haystack.indexOf(needle, index + needle.length);
-  }
-  return count;
-}
-
-function normalizeSearchText(text: string): string {
-  return text.replace(/[^\p{L}\p{N}]+/gu, "");
-}
-
-function looseMatchScore(haystack: string, needle: string): number {
-  if (haystack.includes(needle)) return countOccurrences(haystack, needle);
-  const normalized = normalizeSearchText(needle);
-  if (normalized.length <= 6) return 0;
-  let score = 0;
-  for (let index = 0; index + 3 <= normalized.length; index += 1) {
-    if (haystack.includes(normalized.slice(index, index + 3))) score += 1;
-  }
-  return score;
 }

@@ -26,6 +26,14 @@ function createContext() {
         return () => this.defs.delete(definition.name);
       },
     },
+    services: new Map(),
+    provide(name, value) {
+      this.services.set(name, value);
+      return () => this.services.delete(name);
+    },
+    get(name) {
+      return this.services.get(name);
+    },
     effect(fn) {
       const disposer = fn();
       if (typeof disposer === "function") disposers.push(disposer);
@@ -335,3 +343,47 @@ async function waitFor(predicate, timeoutMs = 2000) {
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }
+
+test("memory tools confine projectId to the deployment's own projects", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-scope-"));
+  try {
+    const ctx = createContext();
+    apply(ctx, { dbPath: join(dir, "memory.db"), projectId: "p1" });
+    try {
+      const search = ctx.tools.defs.get("memory_search");
+      await assert.rejects(
+        () => search.execute({ query: "任何东西", projectId: "p2" }),
+        /outside this deployment/,
+      );
+      // The deployment's own project and an omitted projectId both stay allowed.
+      assert.deepEqual((await search.execute({ query: "任何东西", projectId: "p1" })).hits, []);
+      assert.deepEqual((await search.execute({ query: "任何东西" })).hits, []);
+
+      const remember = ctx.tools.defs.get("memory_remember");
+      await assert.rejects(
+        () => remember.execute({ text: "写进别人的项目", projectId: "p2" }),
+        /outside this deployment/,
+      );
+
+      const experience = ctx.tools.defs.get("experience_search");
+      await assert.rejects(
+        () => experience.execute({ situation: "任何情境", projectId: "p2" }),
+        /outside this deployment/,
+      );
+    } finally {
+      ctx.dispose();
+    }
+
+    // A multi-project deployment opts in explicitly instead of trusting model arguments.
+    const shared = createContext();
+    apply(shared, { dbPath: join(dir, "memory2.db"), projectId: "p1", allowedProjects: ["p2"] });
+    try {
+      const search = shared.tools.defs.get("memory_search");
+      assert.deepEqual((await search.execute({ query: "任何东西", projectId: "p2" })).hits, []);
+    } finally {
+      shared.dispose();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

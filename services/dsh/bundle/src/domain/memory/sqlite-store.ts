@@ -24,6 +24,7 @@ import type {
   RetrievalHit,
 } from "./contracts.ts";
 import { planMaintenance } from "./maintenance.ts";
+import { planQuery } from "../search/lexical.ts";
 import { isVisible } from "../scope.ts";
 import { headClause, MEMORY_SCHEMA_SQL } from "./schema.ts";
 
@@ -122,7 +123,8 @@ export class SqliteMemoryStore implements MemoryStore {
   }
 
   async retrieve(query: RetrieveQuery): Promise<readonly RetrievalHit[]> {
-    const text = query.text.trim();
+    const plan = planQuery(query.text);
+    if (plan.kind === "none") return [];
     const limit = query.limit ?? 10;
     const conditions: string[] = [
       "e.lifecycle = 'active'",
@@ -139,9 +141,9 @@ export class SqliteMemoryStore implements MemoryStore {
       params.push(`${query.sourceRefPrefix}%`);
     }
 
-    if (text.length >= 3) {
+    if (plan.kind === "fts") {
       conditions.push("memory_fts MATCH ?");
-      params.push(quoteFts(text));
+      params.push(plan.expression);
       const rows = this.#db
         .prepare(
           `SELECT e.*, -bm25(memory_fts) AS score
@@ -160,8 +162,8 @@ export class SqliteMemoryStore implements MemoryStore {
       return hits;
     }
 
-    conditions.push("e.search_text LIKE ?");
-    params.push(`%${text}%`);
+    conditions.push("e.search_text LIKE ? ESCAPE '\\'");
+    params.push(plan.pattern);
     const rows = this.#db
       .prepare(
         `SELECT e.*
@@ -439,8 +441,4 @@ function toEvent(row: EventRow): MemoryEvent {
     sourceRef: row.source_ref,
     externalId: row.external_id,
   };
-}
-
-function quoteFts(text: string): string {
-  return `"${text.replace(/"/g, '""')}"`;
 }

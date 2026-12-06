@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { computeConfidence } from "./confidence.ts";
+import { planSituation } from "../search/lexical.ts";
 import { isVisible } from "../scope.ts";
 import type {
   ExperienceDraft,
@@ -107,31 +108,30 @@ export class SqliteExperienceStore implements ExperienceStore {
   }
 
   #search(query: ExperienceSearchQuery): readonly ExperienceHit[] {
-    const needle = query.situation.trim();
+    const plan = planSituation(query.situation.trim());
+    if (plan.kind === "none") return [];
     const tags = normalizeList(query.tags);
     const limit = query.limit ?? 10;
     const lifecycles = query.includeDeprecated ? ["active", "deprecated"] : ["active"];
     const placeholders = lifecycles.map(() => "?").join(", ");
     const params: (string | number)[] = [...lifecycles];
-    const normalized = normalizeSearchText(needle);
-    const useFts = normalized.length > 6;
     let sql: string;
 
-    if (useFts) {
+    if (plan.kind === "fts") {
       sql = `SELECT e.*, ${COUNT_COLUMNS}, -bm25(experience_fts) AS fts_score
              FROM experience_event e
              JOIN experience_fts ON experience_fts.rowid = e.id
              WHERE experience_fts MATCH ?
                AND e.lifecycle IN (${placeholders})
                AND ${experienceHeadClause("e")}`;
-      params.unshift(buildFtsQuery(normalized));
+      params.unshift(plan.expression);
     } else {
       sql = `SELECT e.*, ${COUNT_COLUMNS}
              FROM experience_event e
-             WHERE e.search_text LIKE ?
+             WHERE e.search_text LIKE ? ESCAPE '\\'
                AND e.lifecycle IN (${placeholders})
                AND ${experienceHeadClause("e")}`;
-      params.unshift(`%${needle}%`);
+      params.unshift(plan.pattern);
     }
 
     const rows = this.#db.prepare(`${sql} LIMIT 200`).all(...params) as unknown as ExperienceRow[];
@@ -445,21 +445,4 @@ function parseList(json: string | null | undefined): string[] {
 
 function clamp(value: number): number {
   return Math.min(1, Math.max(0, value));
-}
-
-function quoteFts(text: string): string {
-  return `"${text.replace(/"/g, '""')}"`;
-}
-
-function normalizeSearchText(text: string): string {
-  return text.replace(/[^\p{L}\p{N}]+/gu, "");
-}
-
-function buildFtsQuery(normalized: string): string {
-  if (normalized.length <= 3) return quoteFts(normalized);
-  const tokens: string[] = [];
-  for (let index = 0; index + 3 <= normalized.length && tokens.length < 24; index += 1) {
-    tokens.push(quoteFts(normalized.slice(index, index + 3)));
-  }
-  return tokens.join(" OR ");
 }

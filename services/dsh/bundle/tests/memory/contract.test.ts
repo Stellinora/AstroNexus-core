@@ -48,6 +48,32 @@ for (const storeCase of cases()) {
     }
   });
 
+  test(`${storeCase.name}: multi-word queries ignore word order but need every word`, async () => {
+    const store = await storeCase.create();
+    try {
+      await store.ingest({
+        kind: "fact",
+        payload: { text: "User prefers TypeScript and pnpm for backend services" },
+        searchText: "User prefers TypeScript and pnpm for backend services",
+      });
+
+      // Same words, different order: the old phrase matching returned nothing here.
+      assert.equal((await store.retrieve({ text: "pnpm TypeScript" })).length, 1);
+      assert.equal((await store.retrieve({ text: "backend pnpm" })).length, 1);
+      // A word that is absent must not match.
+      assert.equal((await store.retrieve({ text: "pnpm Rust" })).length, 0);
+      // Numeric runs stay exact neighbours: 8080 must not match 3080.
+      await store.ingest({
+        kind: "fact",
+        payload: { text: "deploy port is 3080" },
+        searchText: "deploy port is 3080",
+      });
+      assert.equal((await store.retrieve({ text: "8080" })).length, 0);
+    } finally {
+      await store.close();
+    }
+  });
+
   test(`${storeCase.name}: retrieve matches text and filters kind`, async () => {
     const store = await storeCase.create();
     try {

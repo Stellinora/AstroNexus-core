@@ -38,6 +38,9 @@ export function apply(ctx, config = {}) {
   const home = process.env.DSH_HOME || join(homedir(), ".dsh");
   const dbPath = config.dbPath || join(home, "memory", "memory.db");
   const intervalMs = config.intervalMs ?? HOUR_MS;
+  // Retention for already-distilled transcripts. Off by default: the retention policy for raw
+  // conversations is still an open question (docs/11 #3), so keeping everything is the safe side.
+  const episodeRetentionMs = Number(config.episodeRetentionMs ?? 0);
   const debug = config.debug === true;
   const log = (...args) => {
     if (debug) console.error("[astronexus-reflect]", ...args);
@@ -64,12 +67,16 @@ export function apply(ctx, config = {}) {
     ...(config.batchSize ? { batchSize: config.batchSize } : {}),
     ...(config.maxInputChars ? { maxInputChars: config.maxInputChars } : {}),
     ...(config.maxOutputTokens ? { maxOutputTokens: config.maxOutputTokens } : {}),
+    ...(config.maxReflectionAttempts
+      ? { maxAttempts: Number(config.maxReflectionAttempts) }
+      : {}),
     ...(config.projectId ? { projectId: config.projectId } : {}),
     ...(config.visibility ? { visibility: config.visibility } : {}),
     ...(debug ? { debug } : {}),
   };
 
   let busy = false;
+  let lastAbandoned = 0;
   const tick = async () => {
     if (busy) return;
     busy = true;
@@ -77,10 +84,23 @@ export function apply(ctx, config = {}) {
     try {
       await memory.maintenance(memoryMaintenance);
       await experience.maintenance(experienceMaintenance);
+      if (episodeRetentionMs > 0) {
+        const pruned = await episodes.pruneReflected(episodeRetentionMs);
+        if (pruned > 0) log("pruned episodes", pruned);
+      }
       log("maintenance done");
       if (config.reflection !== false) {
         const result = await reflectOnce(ctx, { memory, experience, episodes }, reflection);
         log("reflection", result);
+        if (result.abandoned > lastAbandoned) {
+          // Not a debug-only signal: abandoned episodes are transcripts that will never be
+          // distilled unless the cap is raised, so it has to be visible in normal operation.
+          console.warn(
+            `[astronexus-reflect] ${result.abandoned} episode(s) hit the attempt cap and will not be retried; ` +
+              "transcripts are still in the episode table (raise maxReflectionAttempts to resume)",
+          );
+        }
+        lastAbandoned = result.abandoned ?? 0;
       }
     } catch (error) {
       log("tick error", error && error.message ? error.message : error);
@@ -110,10 +130,15 @@ export function apply(ctx, config = {}) {
   });
 }
 
+export const DEFAULT_MAX_ATTEMPTS = 5;
+
 export async function reflectOnce(ctx, stores, options = {}) {
   const batchSize = options.batchSize ?? 5;
-  const batch = await stores.episodes.recentUnreflected(batchSize);
-  if (batch.length === 0) return { episodes: 0, knowledge: 0, experience: 0 };
+  const maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
+  const batch = await stores.episodes.recentUnreflected(batchSize, maxAttempts);
+  if (batch.length === 0) {
+    return { episodes: 0, knowledge: 0, experience: 0 };
+  }
 
   const selection =
     options.provider && options.model
@@ -152,11 +177,33 @@ export async function reflectOnce(ctx, stores, options = {}) {
     if (options.debug) {
       console.error("[astronexus-reflect] llm error", error && error.message ? error.message : error);
     }
+    // A transport failure is provider-wide, not episode-specific: do not spend an attempt on it.
     return { episodes: batch.length, knowledge: 0, experience: 0, skipped: "llm-error" };
   }
 
-  const parsed = parseReflectionOutput(output);
   const episodeIds = batch.map((episode) => episode.episodeId);
+  const parsed = parseReflectionResult(output);
+  if (!parsed.ok) {
+    // Unusable model output must never consume the episode. Keeping it unreflected is the only
+    // recoverable state; marking it reflected throws the transcript away for good. Retry until
+    // the attempt cap, then leave it for countAbandoned() to report.
+    const skipped = output.trim() === "" ? "empty-output" : "unparseable";
+    await stores.episodes.markAttempt(episodeIds);
+    if (options.debug) {
+      console.error(
+        `[astronexus-reflect] ${skipped}; ${episodeIds.length} episode(s) kept for retry`,
+        output.slice(0, 200),
+      );
+    }
+    return {
+      episodes: batch.length,
+      knowledge: 0,
+      experience: 0,
+      skipped,
+      abandoned: await stores.episodes.countAbandoned(maxAttempts),
+    };
+  }
+
   const projectId = options.projectId ?? null;
   const visibility = options.visibility ?? (projectId ? "project" : "private");
 
@@ -217,12 +264,21 @@ export async function reflectOnce(ctx, stores, options = {}) {
     episodes: batch.length,
     knowledge: knowledgeWritten,
     experience: experienceWritten,
+    abandoned: await stores.episodes.countAbandoned(maxAttempts),
   };
 }
 
-export function parseReflectionOutput(text) {
-  const empty = { knowledge: [], experience: [] };
-  if (typeof text !== "string") return empty;
+/**
+ * Parse one distillate, keeping success apart from failure.
+ * `ok: false` means the text held no usable payload — the caller must retry the episodes,
+ * because a well-formed `{"knowledge":[],"experience":[]}` (ok: true, nothing to keep) is a
+ * legitimate answer while a truncated or reasoning-only response is not.
+ * @param text - raw model output.
+ * @returns parsed items and whether the payload was well formed.
+ */
+export function parseReflectionResult(text) {
+  const failed = { ok: false, knowledge: [], experience: [] };
+  if (typeof text !== "string") return failed;
 
   const objectStart = text.indexOf("{");
   const objectEnd = text.lastIndexOf("}");
@@ -237,6 +293,7 @@ export function parseReflectionOutput(text) {
       const value = JSON.parse(text.slice(objectStart, objectEnd + 1));
       if (value && typeof value === "object" && !Array.isArray(value)) {
         return {
+          ok: true,
           knowledge: normalizeKnowledge(value.knowledge),
           experience: normalizeExperience(value.experience),
         };
@@ -249,12 +306,24 @@ export function parseReflectionOutput(text) {
   if (arrayStart !== -1 && arrayEnd > arrayStart) {
     try {
       const value = JSON.parse(text.slice(arrayStart, arrayEnd + 1));
-      if (Array.isArray(value)) return { knowledge: normalizeKnowledge(value), experience: [] };
+      if (Array.isArray(value)) {
+        return { ok: true, knowledge: normalizeKnowledge(value), experience: [] };
+      }
     } catch {
-      return empty;
+      return failed;
     }
   }
-  return empty;
+  return failed;
+}
+
+/**
+ * Legacy shape: items only, whether or not the payload parsed.
+ * @param text - raw model output.
+ * @returns the parsed items, empty when nothing usable was found.
+ */
+export function parseReflectionOutput(text) {
+  const { knowledge, experience } = parseReflectionResult(text);
+  return { knowledge, experience };
 }
 
 function normalizeKnowledge(value) {

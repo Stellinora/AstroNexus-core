@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS episode (
   started_at INTEGER NOT NULL,
   ended_at INTEGER NOT NULL,
   reflected_at INTEGER,
+  attempts INTEGER NOT NULL DEFAULT 0,
   external_id TEXT
 );
 
@@ -36,6 +37,7 @@ interface EpisodeRow {
   started_at: number;
   ended_at: number;
   reflected_at: number | null;
+  attempts: number;
 }
 
 export interface SqliteEpisodeStoreOptions {
@@ -52,6 +54,7 @@ export class SqliteEpisodeStore implements EpisodeStore {
     this.#db.exec("PRAGMA journal_mode = WAL;");
     this.#db.exec("PRAGMA busy_timeout = 5000;");
     this.#db.exec(EPISODE_SCHEMA_SQL);
+    this.#ensureColumns();
     this.#now = options.now ?? (() => Date.now());
   }
 
@@ -65,8 +68,8 @@ export class SqliteEpisodeStore implements EpisodeStore {
     const result = this.#db
       .prepare(
         `INSERT INTO episode
-           (session_id, turn, transcript_json, started_at, ended_at, reflected_at, external_id)
-         VALUES (?, ?, ?, ?, ?, NULL, ?)`,
+           (session_id, turn, transcript_json, started_at, ended_at, reflected_at, attempts, external_id)
+         VALUES (?, ?, ?, ?, ?, NULL, 0, ?)`,
       )
       .run(
         input.sessionId,
@@ -82,15 +85,15 @@ export class SqliteEpisodeStore implements EpisodeStore {
     return toEpisode(row);
   }
 
-  async recentUnreflected(limit = 20): Promise<readonly Episode[]> {
+  async recentUnreflected(limit = 20, maxAttempts = 5): Promise<readonly Episode[]> {
     const rows = this.#db
       .prepare(
         `SELECT * FROM episode
-         WHERE reflected_at IS NULL
+         WHERE reflected_at IS NULL AND attempts < ?
          ORDER BY id ASC
          LIMIT ?`,
       )
-      .all(limit) as unknown as EpisodeRow[];
+      .all(maxAttempts, limit) as unknown as EpisodeRow[];
     return rows.map(toEpisode);
   }
 
@@ -100,8 +103,39 @@ export class SqliteEpisodeStore implements EpisodeStore {
     for (const episodeId of episodeIds) statement.run(at, episodeId);
   }
 
+  async markAttempt(episodeIds: readonly number[]): Promise<void> {
+    const statement = this.#db.prepare("UPDATE episode SET attempts = attempts + 1 WHERE id = ?");
+    for (const episodeId of episodeIds) statement.run(episodeId);
+  }
+
+  async countAbandoned(maxAttempts = 5): Promise<number> {
+    const row = this.#db
+      .prepare("SELECT COUNT(*) AS n FROM episode WHERE reflected_at IS NULL AND attempts >= ?")
+      .get(maxAttempts) as unknown as { n: number };
+    return Number(row.n);
+  }
+
+  async pruneReflected(olderThanMs: number, now = this.#now()): Promise<number> {
+    if (!(olderThanMs > 0)) return 0;
+    const cutoff = now - olderThanMs;
+    const result = this.#db
+      .prepare("DELETE FROM episode WHERE reflected_at IS NOT NULL AND reflected_at < ?")
+      .run(cutoff);
+    return Number(result.changes);
+  }
+
   async close(): Promise<void> {
     this.#db.close();
+  }
+
+  #ensureColumns(): void {
+    const columns = this.#db
+      .prepare("PRAGMA table_info(episode)")
+      .all()
+      .map((row) => String(row.name));
+    if (!columns.includes("attempts")) {
+      this.#db.exec("ALTER TABLE episode ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0");
+    }
   }
 }
 
@@ -114,6 +148,7 @@ function toEpisode(row: EpisodeRow): Episode {
     startedAt: Number(row.started_at),
     endedAt: Number(row.ended_at),
     reflectedAt: row.reflected_at === null ? null : Number(row.reflected_at),
+    attempts: Number(row.attempts ?? 0),
   };
 }
 
