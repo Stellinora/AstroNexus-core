@@ -7,7 +7,7 @@
   "license": "MIT",
   "main": "lib/index.js",
   "engines": {
-    "node": ">=22",
+    "node": ">=24",
     "dsh": "0.2.1-rc.2"
   },
   "dsh": {
@@ -16,7 +16,11 @@
       "patch": "./cordis.patch.yml"
     },
     "client": {
-      "platform": "web"
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
     }
   },
   "exports": {
@@ -24,6 +28,9 @@
     "./client": "./lib/client.js",
     "./memory": "./src/memory/index.js",
     "./reflect": "./src/reflect/index.js",
+    "./orchestrate": "./src/orchestrate/index.js",
+    "./executor/gateway": "./src/executor/gateway.js",
+    "./executor/acp": "./src/executor/acp/index.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./locale/*.json": "./locale/*.json",
     "./package.json": "./package.json"

@@ -3,3 +3,9 @@
 # （OTel 由 DSH_TELEMETRY_MODE=DISABLED / DSH_TELEMETRY_DISABLED=1 关闭。）
 - id: session-log-deepseek
   disabled: true
+
+# 入站传输（手机反向连接）依赖 webServer，只有 Web profile 有，所以放在这一层而不是 bundle 层：
+# 放进 bundle 会让 headless profile 也挂一行永远等不到 webServer 的插件。
+- insert:
+    - id: astronexus-executor-gateway
+      name: '@astronexus/dsh-bundle/executor/gateway'

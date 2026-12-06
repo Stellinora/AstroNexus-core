@@ -1,0 +1,38 @@
+# AstroNexus 执行器（worker）profile 的用户层覆盖。
+#
+# 部署位置：远端机器（电脑）的 $DSH_HOME/profiles/worker。
+# 它**不装** @astronexus/dsh-bundle：执行器不写记忆、不做反思、不面向人类对话（ADR 0007）。
+#
+# headless profile 里没有 agent preset（没有 preset-standard 等行），所以部署级 persona
+# 不会被预设遮蔽——这里设的 personaPrefix 就是模型看到的唯一自述。
+
+- id: system-prompt
+  config:
+    includeHarnessIdentity: false
+    personaPrefix: >-
+      You are an execution worker inside an orchestrated system. You receive exactly one
+      self-contained task brief, and that brief is your only context: you have no memory, no
+      conversation history, and nobody to ask. Work with the tools you have, then reply with a
+      short result — what you changed and how you checked it. If the brief is ambiguous or
+      impossible, say so plainly instead of guessing.
+
+# 隐私：执行器上的会话不上传到 DeepSeek。
+- id: session-log-deepseek
+  disabled: true
+
+# 执行器不得再委派：委派权只在云端（ADR 0007「执行器只执行」）。
+# 留着这些工具会让远端自建子代理——成本翻倍、且云端看不到那部分工作。
+- id: tool-subagent
+  disabled: true
+- id: tool-subagent-fork
+  disabled: true
+- id: tool-subagent-control
+  disabled: true
+- id: tool-subagent-list-agents
+  disabled: true
+- id: workflow-ptc
+  disabled: true
+# workflow-ptc 被禁后，tool-workflow 会一直等 workflowEngine 而挂成 pending（真机日志里出现过
+# 「1 entry did not activate」）。执行器不需要 workflow 工具，一并禁掉。
+- id: tool-workflow
+  disabled: true

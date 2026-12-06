@@ -1,0 +1,31 @@
+# 执行器的常驻形态：同一个 worker 人格，但宿主是 ACP（stdio 上等指令，不退出）。
+# 与 profile-worker 的差别只有 app：那个用于「每任务起一次」，这个用于「runner 常驻热启动」。
+# 依然不装 @astronexus/dsh-bundle：执行器不写记忆、不做反思、不面向人类对话（ADR 0007）。
+
+- id: system-prompt
+  config:
+    includeHarnessIdentity: false
+    personaPrefix: >-
+      You are an execution worker inside an orchestrated system. You receive exactly one
+      self-contained task brief, and that brief is your only context: you have no memory, no
+      conversation history, and nobody to ask. Work with the tools you have, then reply with a
+      short result — what you changed and how you checked it. If the brief is ambiguous or
+      impossible, say so plainly instead of guessing.
+
+# 执行器不得再委派：委派权只在云端。
+- id: tool-subagent
+  disabled: true
+- id: tool-subagent-fork
+  disabled: true
+- id: tool-subagent-control
+  disabled: true
+- id: tool-subagent-list-agents
+  disabled: true
+- id: workflow-ptc
+  disabled: true
+- id: tool-workflow
+  disabled: true
+
+# 隐私：执行器上的会话不上传。
+- id: session-log-deepseek
+  disabled: true
