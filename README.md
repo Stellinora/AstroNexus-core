@@ -112,6 +112,9 @@ core/
 - [x] 一键 demo：`bash core/ops/demo/up.sh`（内含假模型，无需任何密钥即可跑通全链路）
 - [x] 安装脚本：`ops/cloud-up.sh`（镜像 + 播种卷 + 执行器登记 + hello 自检）、
       `ops/executor-install.sh`（两个 worker profile + runner + systemd unit），见 `docs/23-各端安装.md`
+- [x] **去 DeepSeek 化**：登录、会话上传、插件清单上报、OTLP 遥测、搜索网关、
+      官方 provider 共 9 个插件行全部禁用；默认模型改指自有 provider，开箱可用；
+      6 个断言防止上游更新把它们加回来
 - [x] 真实模型端到端已验：云端真模型决策 → `agent_delegate` → 执行器 `dsh --profile worker-acp`
       真推理 + 真工具调用 → 文件真的落在执行器机器上 → 事件/日志回传 → 反思蒸馏出知识
 - [x] runner 三种模式：`capability` / `dsh`（每任务起一次）/ `acp`（常驻宿主、热启动；

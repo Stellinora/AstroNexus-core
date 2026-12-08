@@ -29,3 +29,55 @@
 # 隐私：执行器上的会话不上传。
 - id: session-log-deepseek
   disabled: true
+
+# ============================================================================
+# 去 DeepSeek 化（2026-12）：本部署不使用 DeepSeek 的托管服务，
+# 因此关掉所有「登录 DeepSeek」「把数据发给 DeepSeek」「DeepSeek 官方 provider」的插件。
+# 逐条对应组合里的行 id；新增上游行时这里会报 "entry not found"，正好提醒复核。
+# ============================================================================
+
+# 账号/登录：桌面端登入 DeepSeek 账号的整套东西
+- id: deepseek-account
+  disabled: true
+- id: llm-deepseek-account
+  disabled: true
+
+# 官方 provider（deepseek-official 路由）：关掉后这条路由不存在，
+# 默认模型必须指向第三方 provider，见下方 agent-default-model。
+- id: llm-deepseek
+  disabled: true
+# DeepSeek 专有的请求扩展（缓存、思考等私有字段），没有 provider 就无意义
+- id: deepseek-llm-api-extensions
+  disabled: true
+
+# 数据外发：会话内容上传、插件清单上报
+- id: session-log-deepseek
+  disabled: true
+- id: plugin-package-inventory-deepseek
+  disabled: true
+
+# 联网搜索/抓取走 DeepSeek 网关：会把查询词和 URL 发给 DeepSeek
+- id: web-search-deepseek
+  disabled: true
+- id: web-deepseek-api
+  disabled: true
+
+# 默认模型：不再指向 deepseek-official，改为部署自己的 provider。
+# 只改 provider/model 两个字段；真正的适配器由 ops/providers/*.yml 注册。
+- id: agent-default-model
+  config:
+    provider: opencode-go
+    model: deepseek-v4.1-flash
+
+# 遥测外发：默认会把会话遥测发到 dsh-otel-collector.deepseeksvc.com
+- id: session-telemetry-otel
+  disabled: true
+
+# 既然关掉了官方 provider，默认模型就必须有一个真实可用的适配器。
+# 这里注册 opencode-go（pi-ai 内置 provider），密钥只从环境变量读，不落盘。
+# 换 provider 时改这两行即可，见 docs/23 §模型路由。
+- id: llm-pi-ai
+  config:
+    providers:
+      opencode-go:
+        apiKeyEnv: OPENCODE_API_KEY
