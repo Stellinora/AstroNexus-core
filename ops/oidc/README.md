@@ -83,6 +83,40 @@ SSL:          Let's Encrypt（或已有证书）
 Websockets:   ✅ 必须开（DSH 的界面走 WS）
 ```
 
+## 四点五、复用已有 oauth2-proxy（forward-auth 模式）
+
+如果宿主机上已经有 oauth2-proxy 在为别的站点做 forward-auth，**不必再起一个**。做法是把
+新站点的 nginx 配置写成和现有站点一样的三段：
+
+```nginx
+location /oauth2/            { proxy_pass http://oauth2-proxy:4180; ... }
+location = /oauth2/auth      { internal; proxy_pass http://oauth2-proxy:4180/oauth2/auth; ... }
+location /                   { auth_request /oauth2/auth; error_page 401 = /oauth2/sign_in; ... }
+```
+
+此时 DSH 容器只需要：
+
+```bash
+docker run -d --name astronexus-cloud \
+  --network <NPM 的网络> \            # 不发布端口
+  -e DSH_PUBLIC_URL=https://dsh.<域名>:<端口>/ \
+  -e DSH_TRUSTED_HOST=dsh.<域名>:<端口> \
+  ...
+```
+
+### 两个必须对齐的地方
+
+**① 端口要写进 authority。** 如果 OIDC 提供方的回调都带端口（例如 `:10000`
+用来绕过端口封锁），那么：
+
+- 回调必须登记成 `https://dsh.<域名>:10000/oauth2/callback`
+- `DSH_TRUSTED_HOST` 必须写成 `dsh.<域名>:10000`（**含端口**），否则围栏返回 403
+
+实测：默认 authority → 403；`dsh.<域名>:10000` → 401（围栏放行，只剩 token 门）。
+
+**② OIDC 客户端要登记新回调。** 否则授权端点返回
+`Redirect URI not allowed for this client`（HTTP 400）。加完再测，应是 **HTTP 200 的登录页**。
+
 ## 五、验证
 
 ```bash
