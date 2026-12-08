@@ -1,0 +1,83 @@
+# 单人模式的 OIDC 访问控制：oauth2-proxy + Authentik + NPM
+#
+# 拓扑：
+#   浏览器 → NPM(443, TLS) → oauth2-proxy(4180, OIDC) → astronexus-cloud(3080, 不发布)
+#
+# 前提：宿主机上已有 nginx-proxy-manager 和 Authentik。
+# 用法：cp .env.example .env && 填好 → docker compose up -d
+
+services:
+  # DSH Web。注意：没有 ports: —— 只在内网可达，这是整条链路的关键。
+  astronexus-cloud:
+    image: ${DSH_IMAGE:-astronexus/dsh:dev}
+    container_name: astronexus-cloud
+    restart: unless-stopped
+    networks:
+      - astro-internal
+    volumes:
+      # 首次启动前必须播种，否则 patch 报 entry not found：
+      #   docker volume create astronexus-home
+      #   docker run --rm --user root --entrypoint sh -v astronexus-home:/data <image> \
+      #     -c 'cp -a /home/dsh/.dsh/. /data/ && chown -R 10001:10001 /data'
+      - astronexus-home:/home/dsh/.dsh
+      - ${DSH_PATCH:-./cordis.patch.yml}:/home/dsh/.dsh/cordis.patch.yml:ro
+    environment:
+      # 密钥只在环境里，不落盘
+      OPENCODE_API_KEY: ${OPENCODE_API_KEY:-}
+      # 让 DSH 认可 NPM 的 authority，否则 /api 的 browser-trust 会拒
+      DSH_PUBLIC_URL: ${PUBLIC_URL}
+      DSH_TRUSTED_HOST: ${TRUSTED_HOST}
+    # 绑容器自己的第一块网卡地址（entrypoint 默认行为），不要 0.0.0.0
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3080/').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  oauth2-proxy:
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.6.0
+    container_name: astro-oauth2
+    restart: unless-stopped
+    depends_on:
+      - astronexus-cloud
+    networks:
+      - astro-internal
+      # NPM 所在网络，让 NPM 能用容器名反代过来
+      - npm
+    ports:
+      # 只绑回环/ tailnet，公网由 NPM 终结 TLS
+      - "${PROXY_LISTEN:-127.0.0.1:4180}:4180"
+    volumes:
+      - ${ALLOWED_EMAILS:-./allowed-emails.txt}:/etc/allowed.txt:ro
+    command:
+      - --provider=oidc
+      - --oidc-issuer-url=${OIDC_ISSUER}
+      - --client-id=${OIDC_CLIENT_ID}
+      - --client-secret=${OIDC_CLIENT_SECRET}
+      - --scope=${OIDC_SCOPES:-openid profile email}
+      - --cookie-secret=${COOKIE_SECRET}
+      - --cookie-secure=true
+      - --cookie-expire=${COOKIE_EXPIRE:-12h}
+      - --email-domain=*
+      - --authenticated-emails-file=/etc/allowed.txt
+      - --upstream=http://astronexus-cloud:3080/
+      - --reverse-proxy=true
+      - --http-address=0.0.0.0:4180
+      - --redirect-url=${PUBLIC_URL}oauth2/callback
+      - --skip-provider-button=true
+      # 关键：剥掉客户端可能伪造的身份头，再注入可信的
+      - --set-xauthrequest=true
+      - --pass-user-headers=false
+
+volumes:
+  astronexus-home:
+    external: true
+
+networks:
+  # 只有 DSH 和 oauth2-proxy 在这里；DSH 不发布端口
+  astro-internal:
+    driver: bridge
+  npm:
+    external: true
+    name: ${NPM_NETWORK:-nginx-proxy-manager_default}
