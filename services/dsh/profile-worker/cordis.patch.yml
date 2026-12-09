@@ -88,3 +88,9 @@
     providers:
       opencode-go:
         apiKeyEnv: OPENCODE_API_KEY
+
+# 账号/反馈：后端已经不在（deepseekAccount 被禁用后 account-controller 会一直 pending，
+# 启动日志里就写着 "1 entry did not activate"）。界面上留着只会让人点到一个坏按钮，
+# 所以整体摘掉：登录交给 OIDC 网关（ops/oidc），反馈直接不要。
+- id: command-feedback
+  disabled: true
