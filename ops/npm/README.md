@@ -6,28 +6,54 @@ DSH 每次进程启动会 mint 一个新的 **launch token**，而 `?token=` 只
 - cookie 的签名密钥在 `$DSH_HOME/.credentials.yaml`（卷内），**重启不影响已发的 cookie**；
 - 但**新设备第一次访问**需要当前这个 token，否则用户得手动粘一次。
 
-## 做法
+## 做法：以 DSH 的真实回应为准
 
-nginx 在 `location = /` 里用 `rewrite ... break` 把 token 内联到上游请求：
+**不要检查 cookie 是否存在**。旧 cookie 仍然叫 `dsh-auth-*`，但签名、端口甚至密钥世代
+都可能不匹配，DSH 会回 401——而"存在即已兑换"的假设会让注入被跳过，用户永远进不去。
+
+改成：让请求照常打到 DSH，**它回 401 就 302 到带 token 的地址**。
 
 ```nginx
 location = / {
-    auth_request /oauth2/auth;
-    error_page 401 = /oauth2/sign_in;
-    ...
-    if ($http_cookie !~ "dsh-auth-") {
-        rewrite ^ /?token=<当前 token> break;
-    }
+    auth_request /oauth2/auth403;        # 未登录 → 403
+    error_page 403 = /oauth2/sign_in;
+
+    proxy_intercept_errors on;
+    error_page 401 = @dsh_reissue;       # 上游 401 → 补 token
+
     proxy_pass http://astronexus-cloud:3080$uri$is_args$args;
+}
+
+location @dsh_reissue {
+    if ($arg_token = "") { return 302 /?token=<当前 token>; }
+    return 401;                           # 带了 token 还失败 → 不再回跳
 }
 ```
 
-要点：
+### 为什么 auth_request 指向 `auth403` 而不是 `/oauth2/auth`
 
-- **用 `break` 而不是 `302`**：token 只出现在 nginx→DSH 的内部请求里，客户端看不到。
-  `302` 会先把 `Location: ...?token=` 发给未登录的人（rewrite 阶段早于 access 阶段）。
-- **`proxy_pass` 必须用 `$uri$is_args$args`**，不能用 include 里的 `$request_uri`
-  ——后者是原始 URI，rewrite 不生效；而且会和 include 里的 `proxy_pass` 冲突（duplicate）。
+两者都产生 401：`auth_request` 失败是 401，上游 DSH 缺 cookie 也是 401，会撞在同一个
+`error_page` 上。把"未登录"包一层转成 403，401 就只可能来自上游，语义不再混淆：
+
+```nginx
+location = /oauth2/auth403 {
+    internal;
+    proxy_pass http://oauth2-proxy:4180/oauth2/auth;
+    proxy_pass_request_body off;
+    proxy_set_header Content-Length "";
+    proxy_intercept_errors on;
+    error_page 401 = @deny403;
+}
+location @deny403 { return 403; }
+```
+
+### 两个细节
+
+- **`proxy_pass` 用 `$uri$is_args$args`**，不能用 include 里的 `$request_uri`
+  ——后者是原始 URI；而且和 include 的 `proxy_pass` 并存会报 duplicate。
+- **token 出现在 302 的 Location 里**。这只有在请求已经通过 OIDC 之后才可能发生
+  （`auth_request` 在 access 阶段先跑，未登录根本到不了 401 分支），所以只会给
+  已登录用户看到；DSH 兑换完成后立刻 303 到 `./`，URL 里的 token 也随之消失。
 
 ## token 会变
 
