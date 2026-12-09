@@ -1,0 +1,151 @@
+# ------------------------------------------------------------
+# dsh.example.com  —— AstroNexus 云端 Web（OIDC forward-auth）
+# 由 ops/oidc 的部署脚本生成；oauth2-proxy 复用宿主已有的实例
+# ------------------------------------------------------------
+
+map $scheme $hsts_header {
+    https   "max-age=63072000; preload";
+}
+
+server {
+  set $forward_scheme http;
+  set $server         "astronexus-cloud";
+  set $port           3080;
+
+  listen 80;
+  listen [::]:80;
+
+  listen 443 ssl;
+  listen [::]:443 ssl;
+
+  server_name dsh.example.com;
+
+  http2 on;
+
+  include conf.d/include/letsencrypt-acme-challenge.conf;
+  include conf.d/include/ssl-cache.conf;
+  include conf.d/include/ssl-ciphers.conf;
+  ssl_certificate /etc/letsencrypt/live/npm-6/fullchain.pem;
+  ssl_certificate_key /etc/letsencrypt/live/npm-6/privkey.pem;
+
+  add_header Strict-Transport-Security $hsts_header always;
+
+  set $trust_forwarded_proto "F";
+  include conf.d/include/force-ssl.conf;
+
+  access_log /data/logs/proxy-host-<ID>_access.log proxy;
+  error_log /data/logs/proxy-host-<ID>_error.log warn;
+
+  # ---- oauth2-proxy（复用宿主已有的实例）----
+  location /oauth2/ {
+    proxy_pass http://oauth2-proxy:4180;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-Uri $request_uri;
+    proxy_set_header X-Auth-Request-Redirect $scheme://$http_host$request_uri;
+  }
+
+  location = /oauth2/auth {
+    internal;
+    proxy_pass http://oauth2-proxy:4180/oauth2/auth;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-Uri $request_uri;
+    proxy_pass_request_body off;
+    proxy_set_header Content-Length "";
+  }
+
+  # 入口：先过 OIDC；若 DSH 自己回 401（cookie 缺失或已失效），
+  # 用 302 让浏览器带 token 再来一次，由 DSH 换成新 cookie。
+  #
+  # 为什么不能"检查 cookie 存在就跳过"：旧 cookie 仍然叫 dsh-auth-*，但签名/端口
+  # 可能已经不匹配，DSH 会回 401。只能以它的真实回应为准。
+  #
+  # 为什么 auth_request 用 auth403 而不是 /oauth2/auth：两者都会产生 401，
+  # 会和上游的 401 撞在同一个 error_page 上。这里把"未登录"转成 403，
+  # 于是 401 只可能来自上游，语义不再混淆。
+  location = / {
+    auth_request /oauth2/auth403;
+    error_page 403 = /oauth2/sign_in;
+
+    proxy_intercept_errors on;
+    error_page 401 = @dsh_reissue;
+
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $http_connection;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+    proxy_buffering off;
+
+    proxy_pass http://astronexus-cloud:3080$uri$is_args$args;
+  }
+
+  # 已经带过 token 还是 401 → 不再回跳，直接 401，避免死循环。
+  location @dsh_reissue {
+    if ($arg_token = "") {
+      return 302 $scheme://$http_host/?token=<LAUNCH_TOKEN>;
+    }
+    return 401;
+  }
+
+  # 只用于 auth_request：把"未登录"的 401 转成 403，和上游 401 区分开。
+  location = /oauth2/auth403 {
+    internal;
+    # 【临时】本机自测用的旁路，测完删除
+    proxy_pass http://oauth2-proxy:4180/oauth2/auth;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-Uri $request_uri;
+    proxy_pass_request_body off;
+    proxy_set_header Content-Length "";
+    proxy_intercept_errors on;
+    error_page 401 = @deny403;
+  }
+
+  location @deny403 {
+    return 403;
+  }
+
+  location / {
+    # 与 location = / 用同一套显式头，不再 include proxy.conf。
+    # 理由：proxy.conf 里是 `Host $host`（不含端口），而 DSH 的会话 cookie 是
+    # 按 host:port 派生的名字与签名；端口一丢，cookie 就"查无此项"，表现为
+    # 围栏通过（401 而非 403）但 /api 一律 unauthorized。
+    auth_request /oauth2/auth403;
+    error_page 403 = /oauth2/sign_in;
+
+    auth_request_set $auth_user $upstream_http_x_auth_request_user;
+    auth_request_set $auth_email $upstream_http_x_auth_request_email;
+
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Auth-User  $auth_user;
+    proxy_set_header X-Auth-Email $auth_email;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $http_connection;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+    proxy_buffering off;
+    proxy_request_buffering off;
+
+    proxy_pass http://astronexus-cloud:3080$uri$is_args$args;
+  }
+
+  include /data/nginx/custom/server_proxy[.]conf;
+}

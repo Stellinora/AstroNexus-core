@@ -47,6 +47,22 @@ location = /oauth2/auth403 {
 location @deny403 { return 403; }
 ```
 
+### 致命细节：不要在 `location /` 里 `include proxy.conf`
+
+NPM 的 `conf.d/include/proxy.conf` 里是：
+
+```nginx
+proxy_set_header Host $host;        # $host 不含端口
+proxy_pass       $forward_scheme://$server:$port$request_uri;
+```
+
+DSH 的会话 cookie **名字和签名都按 `host:port` 派生**。端口一丢，cookie 就"查无此项"，
+表现为：**围栏通过（401 而不是 403），但 `/api` 一律 `unauthorized`**。
+
+而且即使在 include 之后写 `proxy_set_header Host $http_host;`，实测仍失效
+（`proxy_pass` 带变量时的头处理行为）。**结论：把这个 location 的头全部显式写出来，
+不要 include proxy.conf。** 参考 `dsh-site.conf.template`。
+
 ### 两个细节
 
 - **`proxy_pass` 用 `$uri$is_args$args`**，不能用 include 里的 `$request_uri`
