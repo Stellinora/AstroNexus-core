@@ -38,6 +38,8 @@ COPY services/dsh/profile-web ./profile-web
 COPY services/dsh/profile-worker ./profile-worker
 COPY services/dsh/profile-worker-acp ./profile-worker-acp
 COPY services/dsh/bundle ./bundle
+# 工作区信任根：独立包，和 bundle 分开装，避免又挤成一个包
+COPY packages/workspace ./workspace
 COPY services/dsh/brand ./brand
 COPY patches ./patches
 COPY services/dsh/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
@@ -66,10 +68,13 @@ RUN set -eux; \
     cp -R /opt/astronexus/profile-web "${DSH_HOME}/profiles/astronexus-web"; \
     dsh plugin --profile astronexus add /opt/astronexus/bundle; \
     dsh plugin --profile astronexus-web add /opt/astronexus/bundle; \
+    dsh plugin --profile astronexus add /opt/astronexus/workspace; \
+    dsh plugin --profile astronexus-web add /opt/astronexus/workspace; \
     dsh --profile astronexus --dump-config > /opt/astronexus/composed-headless.yml; \
     dsh --profile astronexus-web --dump-config > /opt/astronexus/composed-web.yml; \
     grep -q 'headless-runner' /opt/astronexus/composed-headless.yml; \
     grep -q 'webserver' /opt/astronexus/composed-web.yml; \
+    grep -q 'astronexus-workspace' /opt/astronexus/composed-web.yml; \
     awk '/id: session-log-deepseek/{f=1} f&&/disabled: true/{found=1;exit} END{exit !found}' /opt/astronexus/composed-web.yml
 
 RUN useradd --create-home --uid 10001 dsh \

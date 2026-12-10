@@ -1,4 +1,0 @@
-- insert:
-    - id: astronexus-workspace-quick
-      name: '@astronexus/dsh-plugin-workspace-quick'
-      config: {}

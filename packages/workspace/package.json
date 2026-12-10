@@ -1,9 +1,9 @@
 {
-  "name": "@astronexus/dsh-plugin-workspace-cloud",
+  "name": "@astronexus/dsh-plugin-workspace",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Workspace trust store: one identity, many reachable directories per device.",
+  "description": "Workspaces: a cloud trust root listing the directories each workspace may reach on every device.",
   "exports": {
     ".": "./index.js",
     "./locale/*.json": "./locale/*.json",

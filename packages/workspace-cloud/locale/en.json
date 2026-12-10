@@ -1,7 +1,0 @@
-{
-  "meta": {
-    "title": "Workspaces with a cloud trust root",
-    "description": "A workspace is an identity plus the directories it may reach. The cloud keeps that list in a trust root; the directories stay on their devices, and one workspace can span several repositories.",
-    "detail": "docs/DETAIL.md"
-  }
-}

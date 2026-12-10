@@ -1,4 +1,4 @@
-# @astronexus/dsh-plugin-workspace-cloud
+# @astronexus/dsh-plugin-workspace
 
 工作区 = 身份 + 多个根。云端自动建目录承载，设备目录按需挂载，派发时确定性选根。
 

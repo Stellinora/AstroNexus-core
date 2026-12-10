@@ -1,4 +1,0 @@
-- insert:
-    - id: astronexus-workspace-cloud
-      name: '@astronexus/dsh-plugin-workspace-cloud'
-      config: {}
