@@ -75,6 +75,12 @@ RUN set -eux; \
 RUN useradd --create-home --uid 10001 dsh \
  && chown -R dsh:dsh /opt/astronexus "${DSH_HOME}"
 
+# 「添加工作区」的目录选择器硬编码从 os.homedir() 开始（只暴露 maxEntries，
+# 没有可配置的初始目录）。容器的 home 里除了隐藏的 .dsh 是空的，于是弹窗一片空白，
+# 用户既选不了也找不到 /workspace —— 表现出来就是「无法新建工作区」。
+# 放一个可见的软链，让选择器一打开就有入口。
+RUN ln -sfn /workspace /home/dsh/workspaces
+
 USER dsh
 WORKDIR /workspace
 EXPOSE 3080
