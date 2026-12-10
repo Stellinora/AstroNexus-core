@@ -1,59 +1,52 @@
-# 工作区：云端承载 + 多设备目录
+# 工作区：云端信任根 + 多设备可访问目录
 
-一个工作区不再是「一个目录」，而是**一个身份 + 若干根**。云端给它自动创建一个目录作为落脚点，
-你自己再把别的设备上的目录挂进来。
+工作区不是仓库，也不是目录。它是**一个身份 + 一张「能访问哪些目录」的清单**。
+清单存在云端；云端那个目录是**信任根**，本身不是可访问目录之一。
 
 设计依据：[docs/25-工作区落地.md](../../../../docs/25-工作区落地.md)、[ADR 0008](../../../../docs/adr/0008-workspace-root-preset.md)。
 
-## 创建
+## 建工作区
 
 ```
-workspace_provision { "name": "acme" }
+workspace_create { "name": "acme" }
 ```
 
-做三件事：在承载根下建 `acme/`、在 DSH 里登记这个工作区、把它记成云端根（默认 `scratch/rw`）。
+在 `storeRoot`（默认 `/workspaces`）下建 `ws-xxxx/`，写入 `workspace.json`，`roots` 初始为空。
 
-云端根的默认角色是 **`scratch` 而不是 `primary`**：它可以写，但**不是代码真相**。
-`primary` 留给真正的仓库所在设备。
+## 挂目录
 
-## 挂设备目录
-
-```
-workspace_root_add { "workspace": "acme", "device": "lenovo", "path": "/srv/acme", "role": "primary" }
-```
-
-`path` 必须是绝对路径。POSIX 与 Windows 盘符两种写法都接受——不过在这里判断绝对性的是**插件所在的主机**，
-它可能和目录真正所在的设备不同，所以插件只做形式校验，不探测存在性。
-
-## 看根与选根
+一个工作区可以横跨多个仓库，所以**多个 `primary` 是合法的**：
 
 ```
-workspace_roots { "workspace": "acme" }
+workspace_root_add { "workspace": "acme", "device": "lenovo", "path": "/srv/acme-api", "name": "api" }
+workspace_root_add { "workspace": "acme", "device": "lenovo", "path": "/srv/acme-web", "name": "web" }
+workspace_root_add { "workspace": "acme", "device": "polaris-pc", "path": "D:\\code\\acme-web", "name": "web-pc", "role": "mirror", "mode": "ro" }
 ```
 
-返回全部根，以及读/写各自会选中哪一个。
+- `path` 必须是绝对路径，**POSIX 与 Windows 写法都接受**。
+- `name` 是别名，工作区内唯一；同名不同路径会被拒绝。
+- 同一个 `(device, path)` 重复挂是幂等的。
+- `device` 不能是 `cloud` —— 信任根不承载业务文件。
 
-规则是**确定性**的，不随机：先按 `mode` 过滤（写只留 `rw`），再按角色
-`primary > scratch > mirror > archive`，同角色内按挂载顺序。
+## 看清单与选目录
 
-## 不变量
+```
+workspace_roots { "workspace": "acme", "name": "api" }
+```
 
-| 规则 | 违反时 |
-|---|---|
-| 最多一个 `primary` | 拒绝：工作区已有一个 primary |
-| `(device, path)` 不重复 | 幂等：返回「已挂载」 |
-| `path` 必须绝对 | 拒绝 |
-| 不允许空 roots | 删除接口尚未提供 |
+返回清单，以及读/写各自会选中哪个。多个候选同时匹配时返回 `arbitrary: true`：
+多仓库工作区里，「随便挑一个」和「挑中的就是你要的」必须能区分。
 
 ## 命令
 
 ```
-/ws-root acme                                # 列出
-/ws-root acme lenovo:/srv/acme rw primary    # 挂载
+/ws-root acme
+/ws-root acme add lenovo:/srv/acme-api rw primary api
 ```
 
 ## 边界
 
-- **不做同步。** 工作区不等于同步盘；同一个仓库挂两处，两处各改各的。
-- **不真的在那台设备上执行。** 这里只回答「该去哪」，真正派发属于执行器（ADR 0007）。
-- **不探测远程路径是否存在。** 只有那台设备上的执行器能回答。
+- **不接 DSH 会话。** 不改变 DSH 工作区的 cwd，也不按工作区切 preset——那是之后做的适配层。
+- **不派发任务。** 只回答「能去哪」，真正送到设备是执行器的事。
+- **不探测远程目录是否存在。** 只有那台设备自己知道。
+- **不同步。** 工作区不是同步盘。
