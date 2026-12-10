@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Workspaces with cloud hosting",
+    "description": "Creates a cloud directory for each workspace and lets you attach directories from several devices as accessible roots, then picks a root deterministically by role and access mode.",
+    "detail": "docs/DETAIL.md"
+  }
+}
