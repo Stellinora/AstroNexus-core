@@ -10,7 +10,7 @@
  *
  * @module @astronexus/dsh-plugin-workspace-cloud
  */
-import { readFile, readdir, rm, mkdir, writeFile } from "node:fs/promises";
+import { readFile, readdir, rename, rm, mkdir, writeFile } from "node:fs/promises";
 import { posix, win32 } from "node:path";
 import { join, resolve } from "node:path";
 import z from "@deepseek-ai/schemastery";
@@ -120,11 +120,17 @@ async function requireDefinition(root, reference) {
   throw new Error(`no workspace matches "${wanted}"${known === "" ? "" : `; known: ${known}`}`);
 }
 
-/** Write one definition back to its trust root. */
+/** Write one definition back to its trust root, atomically. */
 async function writeDefinition(root, definition) {
   definition.updatedAt = new Date().toISOString();
-  await mkdir(workspaceDir(root, definition.workspaceId), { recursive: true });
-  await writeFile(definitionFile(root, definition.workspaceId), `${JSON.stringify(definition, null, 2)}\n`, "utf8");
+  const dir = workspaceDir(root, definition.workspaceId);
+  await mkdir(dir, { recursive: true });
+  // Write beside the target and rename: a crash mid-write must not leave a
+  // half-parsed trust root, because that file is the only record of what the
+  // workspace may reach.
+  const temporary = join(dir, `.workspace.${process.pid}.${Date.now()}.tmp`);
+  await writeFile(temporary, `${JSON.stringify(definition, null, 2)}\n`, "utf8");
+  await rename(temporary, definitionFile(root, definition.workspaceId));
   return definition;
 }
 
@@ -428,6 +434,106 @@ function apply(ctx, config) {
         const removed = definition.roots.length !== before;
         if (removed) await writeDefinition(root, definition);
         return { workspaceId: definition.workspaceId, removed, rootCount: definition.roots.length };
+      },
+    }),
+  );
+
+  ctx.tools.register(
+    defineTool({
+      name: "workspace_list",
+      description:
+        "List every workspace in the trust store with its directory count and whether it has a writable directory. Use it before asking the user which workspace to work in.",
+      parameters: {},
+      output: {
+        schema: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            storeRoot: { type: "string", required: true },
+            workspaces: {
+              type: "array",
+              required: true,
+              items: {
+                type: "object",
+                additionalProperties: false,
+                properties: {
+                  workspaceId: { type: "string", required: true },
+                  name: { type: "string", required: true },
+                  tenant: { type: "string" },
+                  rootCount: { type: "integer", required: true },
+                  writable: { type: "boolean", required: true },
+                },
+              },
+            },
+          },
+        },
+      },
+      render: (_args, value) => [
+        {
+          type: "text",
+          text:
+            value.workspaces.length === 0
+              ? "No workspaces yet."
+              : value.workspaces.map((entry) => `${entry.name}  ${entry.rootCount} dirs  ${entry.writable ? "writable" : "read-only"}`).join("\n"),
+        },
+      ],
+      async execute(_args, exec) {
+        exec.signal?.throwIfAborted?.();
+        const root = await storeRoot(config);
+        const all = await readAll(root);
+        return {
+          storeRoot: root,
+          workspaces: all
+            .map((definition) => ({
+              workspaceId: definition.workspaceId,
+              name: definition.name,
+              tenant: definition.tenant === "" ? undefined : definition.tenant,
+              rootCount: definition.roots.length,
+              writable: definition.roots.some((entry) => entry.mode === "rw"),
+            }))
+            .sort((a, b) => a.name.localeCompare(b.name)),
+        };
+      },
+    }),
+  );
+
+  ctx.tools.register(
+    defineTool({
+      name: "workspace_delete",
+      description:
+        "Delete a workspace's trust root. This removes the record of which directories it may reach; it never touches the directories on the devices. Requires confirm: true.",
+      parameters: {
+        workspace: { type: "string", required: true, description: "Workspace id, name, or unique id prefix." },
+        confirm: { type: "boolean", required: true, description: "Must be true; deletion is not reversible." },
+      },
+      output: {
+        schema: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            workspaceId: { type: "string", required: true },
+            name: { type: "string", required: true },
+            trustRoot: { type: "string", required: true },
+            deleted: { type: "boolean", required: true },
+          },
+        },
+      },
+      render: (_args, value) => [
+        { type: "text", text: `${value.deleted ? "Deleted" : "Not deleted"} ${value.name}; device directories were left untouched` },
+      ],
+      async execute(args, exec) {
+        exec.signal?.throwIfAborted?.();
+        if (args.confirm !== true) throw new Error("pass confirm: true to delete a workspace");
+        const root = await storeRoot(config);
+        const definition = await requireDefinition(root, args.workspace);
+        const dir = workspaceDir(root, definition.workspaceId);
+        await rm(dir, { recursive: true, force: true });
+        return {
+          workspaceId: definition.workspaceId,
+          name: definition.name,
+          trustRoot: dir,
+          deleted: true,
+        };
       },
     }),
   );

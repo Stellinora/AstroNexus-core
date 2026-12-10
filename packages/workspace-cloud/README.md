@@ -2,7 +2,7 @@
 
 工作区 = 身份 + 多个根。云端自动建目录承载，设备目录按需挂载，派发时确定性选根。
 
-- 工具：`workspace_provision` / `workspace_root_add` / `workspace_roots`
+- 工具：`workspace_create` / `workspace_root_add` / `workspace_roots` / `workspace_root_remove` / `workspace_list` / `workspace_delete`
 - 命令：`/ws-root`
 - 配置：`cloudRoot`（默认 `/workspaces`）、`defaultRole`（`scratch`）、`defaultMode`（`rw`）
 

@@ -28,6 +28,22 @@ workspace_root_add { "workspace": "acme", "device": "polaris-pc", "path": "D:\\c
 - 同一个 `(device, path)` 重复挂是幂等的。
 - `device` 不能是 `cloud` —— 信任根不承载业务文件。
 
+## 列全部工作区
+
+```
+workspace_list {}
+```
+
+返回每个工作区的目录数与是否可写。**这是发现入口**——不知道有哪些工作区时先调它。
+
+## 删除工作区
+
+```
+workspace_delete { "workspace": "blog", "confirm": true }
+```
+
+只删信任根（那份清单），**设备上的目录一个都不动**。必须显式 `confirm: true`。
+
 ## 看清单与选目录
 
 ```
