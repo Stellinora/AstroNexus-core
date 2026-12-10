@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "工作区快捷创建",
+    "description": "给一个名字就创建：目录不存在就先建，然后登记为工作区。提供 workspace_create 工具和 /ws-new 命令，不再需要目录选择器。",
+    "detail": "docs/DETAIL.md"
+  }
+}

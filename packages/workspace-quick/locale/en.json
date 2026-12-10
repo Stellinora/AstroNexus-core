@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Workspace quick create",
+    "description": "Creates a workspace from a name: makes the directory if it is missing, then registers it. Adds the workspace_create tool and the /ws-new command, so a workspace no longer requires the folder picker.",
+    "detail": "docs/DETAIL.md"
+  }
+}
