@@ -1,8 +1,13 @@
 import { selectExperienceForInjection } from "@astronexus/dsh-domain/experience/inject.ts";
 import { capabilityRisk, highRiskCapabilities, satisfies } from "@astronexus/dsh-domain/executor/capabilities.ts";
+import {
+  GATEWAY_SERVICE,
+  readGatewayService,
+  readMemoryService,
+} from "@astronexus/dsh-domain/executor/services.ts";
 
 export const name = "astronexus-orchestrate";
-export const inject = ["systemPrompt", "tools", "astronexusGateway"];
+export const inject = ["systemPrompt", "tools", GATEWAY_SERVICE];
 
 const TEXT_BLOCK = "text";
 
@@ -14,12 +19,11 @@ export function apply(ctx, config = {}) {
 
   // 连接层已经完全搬进 gateway 插件：队列、设备注册表、租约回收都归它。
   // 这里只负责“派不派、派给谁、要不要审批”，不再自己开数据库。
-  const gateway = readService(ctx, "astronexusGateway");
-  if (!gateway) throw new Error("orchestrate requires the gateway service (astronexusGateway)");
+  const gateway = readGatewayService(ctx);
   const store = gateway.tasks;
   const registry = gateway.agents;
   const approval = readService(ctx, "approval");
-  const memory = readService(ctx, "astronexusMemory");
+  const memory = readMemoryService(ctx);
   const injectMemory = config.injectMemory !== false;
 
   ctx.effect(() =>
@@ -237,6 +241,9 @@ function agentListTool(registry) {
                 label: { type: "string" },
                 online: { type: "boolean" },
                 lastSeenAt: { type: "number" },
+                // What the device reported at hello. Omitted by older runners, so it is
+                // optional: a missing value must not read as "version 0".
+                version: { type: "string" },
                 capabilities: { type: "array", items: { type: "string" } },
               },
               ["agentId", "kind", "label", "online", "lastSeenAt", "capabilities"],
@@ -254,6 +261,7 @@ function agentListTool(registry) {
         label: agent.label,
         online: agent.online,
         lastSeenAt: agent.lastSeenAt ?? 0,
+        ...(agent.version === undefined ? {} : { version: agent.version }),
         capabilities: [...registry.effective(agent.agentId)],
       })),
     }),

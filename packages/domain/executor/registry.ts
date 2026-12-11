@@ -64,6 +64,12 @@ interface Entry {
   readonly descriptor: AgentDescriptor;
   online: boolean;
   lastSeenAt: number | null;
+  /**
+   * What the executor reported at its last `hello`, if it reports one. Kept beside the frozen
+   * config so a deploy can tell which device is running which runner build without editing the
+   * config of every machine.
+   */
+  version: string | undefined;
 }
 
 /**
@@ -82,6 +88,7 @@ export class AgentRegistry {
         descriptor,
         online: descriptor.online,
         lastSeenAt: descriptor.lastSeenAt,
+        version: descriptor.version,
       });
     }
   }
@@ -118,12 +125,19 @@ export class AgentRegistry {
     return result;
   }
 
-  /** A transport saw this executor; it may receive work again. */
-  markSeen(agentId: AgentId, at = this.#now()): AgentDescriptor | undefined {
+  /**
+   * A transport saw this executor; it may receive work again.
+   * @param agentId - which executor.
+   * @param at - cloud time of the handshake.
+   * @param version - the build the executor reported, when it reports one. Absent means "no news",
+   *   not "no version": an older runner should not erase what a newer one already told us.
+   */
+  markSeen(agentId: AgentId, at = this.#now(), version?: string): AgentDescriptor | undefined {
     const entry = this.#entries.get(agentId);
     if (!entry) return undefined;
     entry.online = true;
     entry.lastSeenAt = at;
+    if (version !== undefined) entry.version = version;
     return this.#project(entry);
   }
 
@@ -160,6 +174,9 @@ export class AgentRegistry {
       ...entry.descriptor,
       online: entry.online,
       lastSeenAt: entry.lastSeenAt,
+      // `exactOptionalPropertyTypes` forbids writing `version: undefined`, so spread it only
+      // when there is something to say.
+      ...(entry.version === undefined ? {} : { version: entry.version }),
     };
   }
 }

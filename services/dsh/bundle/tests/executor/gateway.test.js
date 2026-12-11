@@ -94,6 +94,24 @@ test("hello is authorized by the executor token and returns the granted capabili
   }
 });
 
+test("a device's reported build reaches the roster", async () => {
+  const h = await harness();
+  try {
+    // The cloud half of the version handshake: the protocol already carries `version?`, so a
+    // runner that starts sending it needs no change here — but if this is not wired, an operator
+    // cannot tell which machines still run a build with the old device-side behaviour.
+    const hello = await h.call("hello", { agentId: "phone", declared: ["notify"], version: "2.1.0" });
+    assert.equal(hello.body.result.accepted, true);
+    assert.equal(h.registry.get("phone")?.version, "2.1.0");
+
+    // A later hello that omits it must not erase what we know.
+    await h.call("hello", { agentId: "phone", declared: ["notify"] });
+    assert.equal(h.registry.get("phone")?.version, "2.1.0");
+  } finally {
+    await h.close();
+  }
+});
+
 test("an unknown token is rejected and a missing one is not authorized", async () => {
   const h = await harness();
   try {

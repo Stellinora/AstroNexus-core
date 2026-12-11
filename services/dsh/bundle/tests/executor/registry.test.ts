@@ -95,3 +95,26 @@ test("markSeen records reachability and a timestamp", () => {
   assert.equal(seen?.lastSeenAt, 1234);
   assert.equal(registry.markSeen("unknown", 1), undefined);
 });
+
+test("a version reported at hello is kept without erasing the configured one", () => {
+  const registry = new AgentRegistry([
+    { agentId: "laptop", kind: "device", declared: ["notify"], online: false },
+    // A machine whose config already names a build (a pinned deployment) is not clobbered by an
+    // older runner that reports nothing.
+    { agentId: "pinned", kind: "device", declared: ["notify"], version: "1.0.0", online: false },
+  ]);
+  assert.equal(registry.get("laptop")?.version, undefined);
+
+  registry.markSeen("laptop", 1000, "2.0.0");
+  assert.equal(registry.get("laptop")?.version, "2.0.0");
+
+  // A hello without a version is "no news", not "forget the version".
+  registry.markSeen("laptop", 2000);
+  assert.equal(registry.get("laptop")?.version, "2.0.0");
+  assert.equal(registry.get("laptop")?.lastSeenAt, 2000);
+
+  registry.markSeen("pinned", 3000);
+  assert.equal(registry.get("pinned")?.version, "1.0.0");
+  registry.markSeen("pinned", 4000, "1.2.0");
+  assert.equal(registry.get("pinned")?.version, "1.2.0");
+});
