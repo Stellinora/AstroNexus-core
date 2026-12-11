@@ -12,8 +12,10 @@ import type {
   TaskEnvelope,
   TaskEvent,
   TaskEventKind,
+  RequestPayload,
   TaskLogEntry,
   TaskLogKind,
+  TaskKind,
   TaskOrigin,
   TaskOutcome,
   TaskState,
@@ -28,6 +30,10 @@ CREATE TABLE IF NOT EXISTS task (
   project_id TEXT,
   objective TEXT NOT NULL,
   requires_json TEXT NOT NULL DEFAULT '[]',
+  -- Kind and payload arrived with the request/response layer (docs/27). The default keeps an
+  -- older row readable as what it always was: a delegation.
+  kind TEXT NOT NULL DEFAULT 'delegation',
+  payload_json TEXT,
   state TEXT NOT NULL,
   attempts INTEGER NOT NULL DEFAULT 0,
   max_attempts INTEGER NOT NULL DEFAULT 3,
@@ -85,12 +91,25 @@ CREATE TABLE IF NOT EXISTS task_log (
 CREATE INDEX IF NOT EXISTS task_log_task ON task_log(task_id, id);
 `;
 
+/**
+ * Columns added after the first deployed database. `CREATE TABLE IF NOT EXISTS` says nothing
+ * about a table that already exists, so an old file would silently keep the old shape and every
+ * insert would fail on the unknown column. SQLite can add a column with a default in place, so
+ * the migration is a guarded ALTER rather than a table rewrite.
+ */
+const TASK_ADDED_COLUMNS: readonly { readonly name: string; readonly sql: string }[] = [
+  { name: "kind", sql: "ALTER TABLE task ADD COLUMN kind TEXT NOT NULL DEFAULT 'delegation'" },
+  { name: "payload_json", sql: "ALTER TABLE task ADD COLUMN payload_json TEXT" },
+];
+
 interface TaskRow {
   task_id: string;
   agent_id: string;
   project_id: string | null;
   objective: string;
   requires_json: string;
+  kind: string;
+  payload_json: string | null;
   state: string;
   attempts: number;
   max_attempts: number;
@@ -155,8 +174,21 @@ export class SqliteTaskStore implements TaskStore {
     this.#db.exec("PRAGMA busy_timeout = 5000;");
     this.#db.exec("PRAGMA foreign_keys = ON;");
     this.#db.exec(TASK_SCHEMA_SQL);
+    this.#migrate();
     this.#now = options.now ?? (() => Date.now());
     this.#leaseTtlMs = options.leaseTtlMs ?? 5 * 60 * 1000;
+  }
+
+  /** Bring a database created by an older image up to the current shape. Idempotent. */
+  #migrate(): void {
+    const columns = new Set(
+      (this.#db.prepare("PRAGMA table_info(task)").all() as unknown as { name: string }[]).map(
+        (column) => column.name,
+      ),
+    );
+    for (const column of TASK_ADDED_COLUMNS) {
+      if (!columns.has(column.name)) this.#db.exec(column.sql);
+    }
   }
 
   async submit(input: TaskSubmit): Promise<Task> {
@@ -164,6 +196,16 @@ export class SqliteTaskStore implements TaskStore {
     if (!agentId) {
       throw new Error("submit requires an assigned agentId; routing belongs to the registry");
     }
+    // A request without a payload is a task no device can execute; failing here keeps the bad
+    // shape out of the queue instead of surfacing it as a device-side "unknown op" later.
+    const kind = input.kind ?? "delegation";
+    if (kind === "request" && !input.payload) {
+      throw new Error("a request task requires a payload");
+    }
+    if (kind === "delegation" && input.payload) {
+      throw new Error("a delegation task cannot carry a request payload");
+    }
+    const payloadJson = input.payload ? JSON.stringify(input.payload) : null;
     const now = this.#now();
     const dedupeKey = input.dedupeKey ?? null;
 
@@ -184,6 +226,8 @@ export class SqliteTaskStore implements TaskStore {
         project_id: input.projectId ?? null,
         objective: input.objective,
         requires_json: JSON.stringify(input.requires ?? []),
+        kind,
+        payload_json: payloadJson,
         state: "pending",
         attempts: 0,
         max_attempts: input.maxAttempts ?? 3,
@@ -198,10 +242,10 @@ export class SqliteTaskStore implements TaskStore {
       };
       this.#db
         .prepare(
-          `INSERT INTO task (task_id, agent_id, project_id, objective, requires_json, state,
-                             attempts, max_attempts, dedupe_key, origin, deadline_at,
+          `INSERT INTO task (task_id, agent_id, project_id, objective, requires_json, kind, payload_json,
+                             state, attempts, max_attempts, dedupe_key, origin, deadline_at,
                              created_at, updated_at, started_at, ended_at, outcome_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           row.task_id,
@@ -209,6 +253,8 @@ export class SqliteTaskStore implements TaskStore {
           row.project_id,
           row.objective,
           row.requires_json,
+          row.kind,
+          row.payload_json,
           row.state,
           row.attempts,
           row.max_attempts,
@@ -276,6 +322,8 @@ export class SqliteTaskStore implements TaskStore {
         envelopes.push({
           taskId: row.task_id,
           lease: toLease(lease),
+          kind: row.kind as TaskKind,
+          payload: parsePayload(row.payload_json),
           objective: row.objective,
           requires: parseList(row.requires_json),
           projectId: row.project_id,
@@ -536,6 +584,8 @@ function toTask(row: TaskRow): Task {
     maxAttempts: Number(row.max_attempts),
     dedupeKey: row.dedupe_key,
     origin: row.origin as TaskOrigin,
+    kind: (row.kind ?? "delegation") as TaskKind,
+    payload: parsePayload(row.payload_json),
     deadlineAt: row.deadline_at === null ? null : Number(row.deadline_at),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
@@ -569,6 +619,16 @@ function outcomeState(outcome: TaskOutcome): TaskState {
 
 function isTerminal(state: string): boolean {
   return state === "done" || state === "failed" || state === "cancelled";
+}
+
+function parsePayload(json: string | null): RequestPayload | null {
+  if (json === null) return null;
+  try {
+    return JSON.parse(json) as RequestPayload;
+  } catch {
+    // A payload we cannot read is a payload the device cannot execute; null reads as "none".
+    return null;
+  }
 }
 
 function parseList(json: string): readonly AgentCapability[] {
