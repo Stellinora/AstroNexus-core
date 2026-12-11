@@ -250,3 +250,45 @@ test("unknown methods and oversized bodies are rejected", async () => {
     await h.close();
   }
 });
+
+test("the inbound route is registered when the web server shows up later", async () => {
+  // 线上在 2026-12-11 就是在这里静默失败的：apply 时读一次 ctx.webServer，读到 undefined，
+  // 路由永远不注册，而队列照常工作——设备侧看到的是 hello 405/404，云端日志一言不发。
+  const store = new SqliteTaskStore(":memory:", { leaseTtlMs: 60_000 });
+  const registry = new AgentRegistry([
+    { agentId: "phone", kind: "device", declared: ["notify"], allow: ["notify"] },
+  ]);
+  let route;
+  let deferred;
+  const ctx = {
+    astronexus: { tasks: store, agents: registry, leaseTtlMs: 60_000 },
+    // 真实 DSH 的 ctx.inject(deps, cb)：依赖就绪时才调用 cb，cb 收到的是作用域 ctx。
+    inject(_deps, callback) {
+      deferred = () =>
+        callback({
+          webServer: {
+            register(registration) {
+              route = registration;
+              return () => {};
+            },
+          },
+          effect(fn) {
+            return fn();
+          },
+        });
+    },
+    effect(fn) {
+      const disposer = fn();
+      return disposer;
+    },
+  };
+  apply(ctx, { path: "/_late", tokens: { late: "phone" }, pullTimeoutMs: 50, pollMs: 10 });
+  try {
+    assert.equal(typeof deferred, "function", "必须通过 ctx.inject 声明对 webServer 的依赖");
+    assert.equal(route, undefined, "webServer 还没就绪时不该有路由");
+    deferred();
+    assert.equal(route?.path, "/_late", "webServer 就绪后必须注册路由");
+  } finally {
+    await store.close();
+  }
+});

@@ -132,16 +132,32 @@ function apply(ctx, config = {}) {
   if (typeof timer.unref === "function") timer.unref();
   ctx.effect(() => () => clearInterval(timer));
 
-  const webServer = optionalService(ctx, "webServer");
-  if (webServer && typeof webServer.register === "function") {
+  /**
+   * The inbound route needs a web server; a headless profile has none.
+   *
+   * `ctx.inject` is how this version of DSH expresses an optional dependency: the body runs when
+   * the service exists and never otherwise. Reading `ctx.webServer` once during `apply` is NOT
+   * equivalent, and this plugin paid for it — with no declared dependency the gateway activated
+   * before the web server existed, read `undefined`, and never registered the route. The queue
+   * looked healthy while every device got 405 on `hello` (2026-12-11).
+   */
+  const registerInbound = (host) => {
+    const webServer = host.webServer;
+    if (!webServer || typeof webServer.register !== "function") return;
     service.inbound = true;
-    ctx.effect(() =>
+    host.effect(() =>
       webServer.register({
         kind: "prefix",
         path: String(config.path || "/_astronexus/executor").replace(/\/+$/, ""),
         handler: inbound(config, service, log),
       }),
     );
+  };
+  if (typeof ctx.inject === "function") {
+    ctx.inject(["webServer"], registerInbound);
+  } else if (optionalService(ctx, "webServer") !== undefined) {
+    // A minimal host (a test harness) has no `inject`: treat the current context as the scope.
+    registerInbound(ctx);
   } else {
     log("no web server: queue and registry stay available, inbound route not registered");
   }
