@@ -1,10 +1,10 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import { SqliteEpisodeStore } from "../domain/episode/sqlite-store.ts";
-import { selectExperienceForInjection } from "../domain/experience/inject.ts";
-import { SqliteExperienceStore } from "../domain/experience/sqlite-store.ts";
-import { SqliteMemoryStore } from "../domain/memory/sqlite-store.ts";
+import { SqliteEpisodeStore } from "@astronexus/dsh-domain/episode/sqlite-store.ts";
+import { selectExperienceForInjection } from "@astronexus/dsh-domain/experience/inject.ts";
+import { SqliteExperienceStore } from "@astronexus/dsh-domain/experience/sqlite-store.ts";
+import { SqliteMemoryStore } from "@astronexus/dsh-domain/memory/sqlite-store.ts";
 
 export const name = "astronexus-memory";
 export const inject = ["systemPrompt", "tools"];

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { MemoryStore } from "../../src/domain/memory/contracts.ts";
-import { FakeMemoryStore } from "../../src/domain/memory/fake-store.ts";
-import { SqliteMemoryStore } from "../../src/domain/memory/sqlite-store.ts";
+import type { MemoryStore } from "@astronexus/dsh-domain/memory/contracts.ts";
+import { FakeMemoryStore } from "@astronexus/dsh-domain/memory/fake-store.ts";
+import { SqliteMemoryStore } from "@astronexus/dsh-domain/memory/sqlite-store.ts";
 
 interface StoreCase {
   readonly name: string;

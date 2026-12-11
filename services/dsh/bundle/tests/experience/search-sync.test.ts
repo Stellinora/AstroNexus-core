@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { FakeExperienceStore } from "../../src/domain/experience/fake-store.ts";
-import { SqliteExperienceStore } from "../../src/domain/experience/sqlite-store.ts";
+import { FakeExperienceStore } from "@astronexus/dsh-domain/experience/fake-store.ts";
+import { SqliteExperienceStore } from "@astronexus/dsh-domain/experience/sqlite-store.ts";
 
 test("searchSync matches async search in both stores", async () => {
   const fake = new FakeExperienceStore();

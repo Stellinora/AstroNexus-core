@@ -9,7 +9,7 @@ import {
   planQuery,
   planSituation,
   sampleTrigrams,
-} from "../../src/domain/search/lexical.ts";
+} from "@astronexus/dsh-domain/search/lexical.ts";
 
 test("planQuery joins every usable word with AND so word order stops mattering", () => {
   const plan = planQuery("pnpm TypeScript");

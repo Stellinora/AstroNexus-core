@@ -11,7 +11,7 @@ import {
   promptText,
   summarizePrompt,
   takeLines,
-} from "../../src/domain/executor/acp.ts";
+} from "@astronexus/dsh-domain/executor/acp.ts";
 
 test("requests and notifications are newline-delimited JSON-RPC", () => {
   const request = encodeRequest(7, "session/new", { cwd: "/w" });

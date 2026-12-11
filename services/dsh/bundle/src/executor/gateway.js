@@ -7,7 +7,7 @@ import {
   parseLog,
   parsePull,
   parseReport,
-} from "../domain/executor/protocol.ts";
+} from "@astronexus/dsh-domain/executor/protocol.ts";
 
 export const name = "astronexus-executor-gateway";
 export const inject = ["webServer", "astronexus"];

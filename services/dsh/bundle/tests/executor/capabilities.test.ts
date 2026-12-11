@@ -7,7 +7,7 @@ import {
   highRiskCapabilities,
   satisfies,
   unknownCapabilities,
-} from "../../src/domain/executor/capabilities.ts";
+} from "@astronexus/dsh-domain/executor/capabilities.ts";
 
 test("effective capabilities are the deployment allow list intersected with the declaration", () => {
   const granted = effectiveCapabilities(

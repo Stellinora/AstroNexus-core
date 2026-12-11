@@ -1,10 +1,10 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import { selectExperienceForInjection } from "../domain/experience/inject.ts";
-import { capabilityRisk, highRiskCapabilities, satisfies } from "../domain/executor/capabilities.ts";
-import { AgentRegistry } from "../domain/executor/registry.ts";
-import { SqliteTaskStore } from "../domain/executor/sqlite-store.ts";
+import { selectExperienceForInjection } from "@astronexus/dsh-domain/experience/inject.ts";
+import { capabilityRisk, highRiskCapabilities, satisfies } from "@astronexus/dsh-domain/executor/capabilities.ts";
+import { AgentRegistry } from "@astronexus/dsh-domain/executor/registry.ts";
+import { SqliteTaskStore } from "@astronexus/dsh-domain/executor/sqlite-store.ts";
 
 export const name = "astronexus-orchestrate";
 export const inject = ["systemPrompt", "tools"];

@@ -18,5 +18,8 @@
     "@types/node": "^24.19.2",
     "dependency-cruiser": "^18.7.0",
     "typescript": "^5.7.0"
+  },
+  "dependencies": {
+    "@astronexus/dsh-domain": "workspace:*"
   }
 }

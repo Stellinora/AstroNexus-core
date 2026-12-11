@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 
-import { classifyFailure } from "../../domain/executor/failure.ts";
+import { classifyFailure } from "@astronexus/dsh-domain/executor/failure.ts";
 
 import {
   condenseUpdate,
@@ -13,7 +13,7 @@ import {
   objectivePrompt,
   summarizePrompt,
   takeLines,
-} from "../../domain/executor/acp.ts";
+} from "@astronexus/dsh-domain/executor/acp.ts";
 
 export const name = "astronexus-executor-acp";
 export const inject = ["astronexus"];

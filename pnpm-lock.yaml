@@ -165,6 +165,10 @@ settings:
 importers:
 
   .:
+    dependencies:
+      '@astronexus/dsh-domain':
+        specifier: workspace:*
+        version: link:packages/domain
     devDependencies:
       '@types/node':
         specifier: ^24.19.2
@@ -175,6 +179,10 @@ importers:
       typescript:
         specifier: ^5.7.0
         version: 5.9.3
+
+  packages/domain: {}
+
+  packages/workspace: {}
 
 packages:
 

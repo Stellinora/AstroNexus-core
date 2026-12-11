@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { classifyFailure } from "../../src/domain/executor/failure.ts";
+import { classifyFailure } from "@astronexus/dsh-domain/executor/failure.ts";
 
 test("missing credentials are neither retryable nor recoverable by the executor", () => {
   const missing = classifyFailure(

@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { test } from "node:test";
 
-import { AgentRegistry } from "../../src/domain/executor/registry.ts";
-import { SqliteTaskStore } from "../../src/domain/executor/sqlite-store.ts";
+import { AgentRegistry } from "@astronexus/dsh-domain/executor/registry.ts";
+import { SqliteTaskStore } from "@astronexus/dsh-domain/executor/sqlite-store.ts";
 import { apply } from "../../src/executor/gateway.js";
 
 const TOKEN = "secret-token";

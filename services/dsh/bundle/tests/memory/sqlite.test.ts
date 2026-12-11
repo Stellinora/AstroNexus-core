@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { SqliteMemoryStore } from "../../src/domain/memory/sqlite-store.ts";
+import { SqliteMemoryStore } from "@astronexus/dsh-domain/memory/sqlite-store.ts";
 
 test("sqlite: trigram retrieval works for Chinese text", async () => {
   const store = new SqliteMemoryStore(":memory:");

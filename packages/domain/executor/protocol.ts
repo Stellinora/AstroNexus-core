@@ -10,6 +10,8 @@ import type {
   TaskLogEntry,
   TaskLogKind,
   TaskOutcome,
+  RequestOp,
+  RequestPayload,
 } from "./contracts.ts";
 
 /** Rejection of one protocol frame, carrying enough detail for a JSON-RPC error reply. */
@@ -127,8 +129,76 @@ export function parseLog(raw: unknown): TaskLogEntry {
   };
 }
 
+/**
+ * Validate one `request` payload: which operation, on which directory, with which arguments.
+ *
+ * The cloud and the device both call this. Validating on the device matters as much as on the
+ * cloud: a payload that reaches an executor has crossed a store and a lease, so what arrives is
+ * a claim about what was asked, not a guarantee.
+ *
+ * @param raw - the task's `payload` field.
+ * @returns the normalized payload.
+ */
+export function parseRequestPayload(raw: unknown): RequestPayload {
+  const body = record(raw);
+  const op = requiredString(body["op"], "payload.op");
+  if (!REQUEST_OPS.includes(op as RequestOp)) throw new ProtocolError("payload.op", `unknown op ${op}`);
+  const root = record(body["root"]);
+  const args = body["args"] === undefined || body["args"] === null ? {} : record(body["args"]);
+  return {
+    op: op as RequestOp,
+    root: {
+      device: requiredString(root["device"], "payload.root.device"),
+      path: requiredString(root["path"], "payload.root.path"),
+    },
+    args: plainJson(args, "payload.args") as Record<string, unknown>,
+  };
+}
+
 /** Reject payloads above this size before parsing; a task brief is never this large. */
 export const MAX_BODY_BYTES = 256 * 1024;
+
+/** Operations a `request` task may carry in this version. */
+export const REQUEST_OPS = ["probe", "list", "read"] as const;
+
+/**
+ * Reject anything that cannot survive a JSON round trip unchanged.
+ *
+ * A request result is persisted as JSON and read back by a different process, so Date,
+ * Map, class instances, undefined holes and cycles are all errors here rather than a
+ * silent shape change later.
+ */
+export function plainJson(value: unknown, field: string): unknown {
+  const seen = new Set<object>();
+  const walk = (item: unknown, path: string): unknown => {
+    if (item === null || typeof item === "string" || typeof item === "boolean") return item;
+    if (typeof item === "number") {
+      if (!Number.isFinite(item)) throw new ProtocolError(path, "expected a finite number");
+      return item;
+    }
+    if (Array.isArray(item)) {
+      if (seen.has(item)) throw new ProtocolError(path, "cycle");
+      seen.add(item);
+      const out = item.map((entry, index) => walk(entry, `${path}[${index}]`));
+      seen.delete(item);
+      return out;
+    }
+    if (typeof item === "object") {
+      const object = item as Record<string, unknown>;
+      if (seen.has(object)) throw new ProtocolError(path, "cycle");
+      seen.add(object);
+      const out: Record<string, unknown> = {};
+      for (const [key, entry] of Object.entries(object)) {
+        if (entry === undefined) continue;
+        out[key] = walk(entry, `${path}.${key}`);
+      }
+      seen.delete(object);
+      return out;
+    }
+    throw new ProtocolError(path, `expected plain JSON, got ${typeof item}`);
+  };
+  return walk(value, field);
+}
 
 function record(raw: unknown): Record<string, unknown> {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
@@ -184,10 +254,14 @@ function outcome(value: unknown): TaskOutcome {
   const kind = requiredString(body["kind"], "outcome.kind");
   if (kind === "done") {
     const exitCode = body["exitCode"];
+    const value = body["value"];
     return {
       kind: "done",
       summary: requiredString(body["summary"], "outcome.summary"),
       ...(typeof exitCode === "number" ? { exitCode } : {}),
+      // Structured answers ride `value`; only plain JSON is accepted so the store can
+      // round-trip it through JSON without surprises.
+      ...(value === undefined ? {} : { value: plainJson(value, "outcome.value") }),
     };
   }
   if (kind === "failed") {

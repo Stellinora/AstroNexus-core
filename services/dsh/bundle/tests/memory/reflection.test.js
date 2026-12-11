@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { SqliteEpisodeStore } from "../../src/domain/episode/sqlite-store.ts";
-import { SqliteExperienceStore } from "../../src/domain/experience/sqlite-store.ts";
-import { SqliteMemoryStore } from "../../src/domain/memory/sqlite-store.ts";
+import { SqliteEpisodeStore } from "@astronexus/dsh-domain/episode/sqlite-store.ts";
+import { SqliteExperienceStore } from "@astronexus/dsh-domain/experience/sqlite-store.ts";
+import { SqliteMemoryStore } from "@astronexus/dsh-domain/memory/sqlite-store.ts";
 import { parseReflectionOutput, reflectOnce } from "../../src/reflect/index.js";
 
 const OUTPUT = JSON.stringify({

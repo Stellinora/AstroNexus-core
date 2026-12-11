@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { SqliteEpisodeStore } from "../../src/domain/episode/sqlite-store.ts";
+import { SqliteEpisodeStore } from "@astronexus/dsh-domain/episode/sqlite-store.ts";
 
 test("episode store records turns and advances the reflection cursor", async () => {
   const store = new SqliteEpisodeStore(":memory:");

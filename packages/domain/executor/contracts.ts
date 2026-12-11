@@ -71,6 +71,31 @@ export type TerminalTaskState = "done" | "failed" | "cancelled";
 /** Why a task exists; used for quota and quiet-hours policy later. */
 export type TaskOrigin = "human" | "agent" | "schedule";
 
+/**
+ * What a pulled task asks the executor to do.
+ *
+ * `delegation` is the original shape: a self-contained brief an executor runs end to end.
+ * `request` is the request/response layer added for workspaces: a bounded operation whose
+ * structured answer comes back in `TaskOutcome.done.value`. See docs/26-端云通信.md.
+ */
+export type TaskKind = "delegation" | "request";
+
+/** Operations a `request` task may carry. `exec` is deliberately absent from this version. */
+export type RequestOp = "probe" | "list" | "read";
+
+/** One directory a request may touch. The path is absolute on `device`. */
+export interface RequestRoot {
+  readonly device: string;
+  readonly path: string;
+}
+
+/** The payload of a `request` task: which operation, on which directory, with which arguments. */
+export interface RequestPayload {
+  readonly op: RequestOp;
+  readonly root: RequestRoot;
+  readonly args: Readonly<Record<string, unknown>>;
+}
+
 /** One delegation request, as the orchestrator submits it. The task id is server-assigned. */
 export interface TaskSubmit {
   /** Target executor, or omit to let routing pick by `requires`. */
@@ -85,10 +110,23 @@ export interface TaskSubmit {
   readonly deadlineAt?: number;
   readonly maxAttempts?: number;
   readonly origin?: TaskOrigin;
+  /** Defaults to `delegation`. A `request` task carries `payload` instead of a brief. */
+  readonly kind?: TaskKind;
+  /** Required for `request`, ignored for `delegation`. */
+  readonly payload?: RequestPayload;
 }
 
 export type TaskOutcome =
-  | { readonly kind: "done"; readonly summary: string; readonly exitCode?: number }
+  | {
+      readonly kind: "done";
+      readonly summary: string;
+      readonly exitCode?: number;
+      /**
+       * Structured answer for a `request` task. `summary` stays human-readable; this is what
+       * the waiting caller reads. Kept optional so delegation outcomes are unchanged.
+       */
+      readonly value?: unknown;
+    }
   | { readonly kind: "failed"; readonly error: string; readonly retryable: boolean }
   | { readonly kind: "cancelled"; readonly reason: string };
 
@@ -104,6 +142,9 @@ export interface Task {
   readonly maxAttempts: number;
   readonly dedupeKey: string | null;
   readonly origin: TaskOrigin;
+  /** Present once the request layer is wired; `delegation` when omitted. */
+  readonly kind?: TaskKind;
+  readonly payload?: RequestPayload | null;
   readonly deadlineAt: number | null;
   readonly createdAt: number;
   readonly updatedAt: number;
@@ -192,6 +233,10 @@ export interface RemoteToolChannel {
 export interface TaskEnvelope {
   readonly taskId: string;
   readonly lease: Lease;
+  /** Present once the request layer is wired; `delegation` when omitted. */
+  readonly kind?: TaskKind;
+  /** Present exactly when `kind` is `request`. */
+  readonly payload?: RequestPayload | null;
   readonly objective: string;
   readonly requires: readonly AgentCapability[];
   readonly projectId: string | null;

@@ -14,7 +14,7 @@ module.exports = {
       severity: 'error',
       comment:
         'Only domain store implementations may import node:sqlite; plugins must use the domain interfaces (docs/15, ADR 0002).',
-      from: { pathNot: '^(services/dsh/bundle/src/domain)/' },
+      from: { pathNot: '^(services/dsh/bundle/src/domain|packages/domain)/' },
       to: { path: 'node:sqlite' },
     },
   ],

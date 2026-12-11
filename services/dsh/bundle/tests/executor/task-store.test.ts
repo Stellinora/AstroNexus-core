@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { SqliteTaskStore } from "../../src/domain/executor/sqlite-store.ts";
+import { SqliteTaskStore } from "@astronexus/dsh-domain/executor/sqlite-store.ts";
 
 const T0 = 1_000_000;
 const AGENT = "pc-dev";

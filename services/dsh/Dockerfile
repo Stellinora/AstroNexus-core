@@ -38,12 +38,24 @@ COPY services/dsh/profile-web ./profile-web
 COPY services/dsh/profile-worker ./profile-worker
 COPY services/dsh/profile-worker-acp ./profile-worker-acp
 COPY services/dsh/bundle ./bundle
+# domain 是共享的纯逻辑层（memory / experience / episode / executor 的契约与存储实现），
+# 被四个插件包共用，所以单独成包（docs/24）。
+COPY packages/domain ./domain
 # 工作区信任根：独立包，和 bundle 分开装，避免又挤成一个包
 COPY packages/workspace ./workspace
 COPY services/dsh/brand ./brand
 COPY patches ./patches
 COPY services/dsh/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod 755 /usr/local/bin/docker-entrypoint.sh
+
+# 仓库里用 workspace:* 互相引用，镜像里没有 workspace，所以靠这条 symlink 农场解析：
+# 任何 /opt/astronexus/* 下的包向上找 node_modules 都能找到 @astronexus/dsh-domain。
+# 同时把 bundle 清单里的 workspace:* 依赖删掉——pnpm 在镜像里解析不了它。
+RUN set -eux; \
+    mkdir -p /opt/astronexus/node_modules/@astronexus; \
+    ln -sfn ../../domain /opt/astronexus/node_modules/@astronexus/dsh-domain; \
+    node -e "const fs=require('fs');const p='/opt/astronexus/bundle/package.json';const d=JSON.parse(fs.readFileSync(p,'utf8'));delete d.dependencies;fs.writeFileSync(p,JSON.stringify(d,null,2)+'\\n');"; \
+    node -e "import('/opt/astronexus/node_modules/@astronexus/dsh-domain/executor/protocol.ts').then(()=>console.log('domain 可解析'))" --experimental-strip-types
 
 # 仅当 patches/ 下有 .patch 时应用；无 patch 时该步为 no-op。
 RUN set -eux; \

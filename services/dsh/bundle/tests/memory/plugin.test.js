@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { SqliteEpisodeStore } from "../../src/domain/episode/sqlite-store.ts";
+import { SqliteEpisodeStore } from "@astronexus/dsh-domain/episode/sqlite-store.ts";
 import { apply } from "../../src/memory/index.js";
 
 function createContext() {

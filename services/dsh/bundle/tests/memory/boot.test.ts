@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { effectiveAccessScore, estimateTokens, renderBootText } from "../../src/domain/memory/boot.ts";
+import { effectiveAccessScore, estimateTokens, renderBootText } from "@astronexus/dsh-domain/memory/boot.ts";
 
 test("estimateTokens counts wide characters as one token", () => {
   assert.equal(estimateTokens("abcdefgh"), 2);

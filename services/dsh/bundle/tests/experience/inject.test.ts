@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { ExperienceEvent, ExperienceHit } from "../../src/domain/experience/contracts.ts";
-import { selectExperienceForInjection } from "../../src/domain/experience/inject.ts";
+import type { ExperienceEvent, ExperienceHit } from "@astronexus/dsh-domain/experience/contracts.ts";
+import { selectExperienceForInjection } from "@astronexus/dsh-domain/experience/inject.ts";
 
 function event(overrides: Partial<ExperienceEvent> = {}): ExperienceEvent {
   return {

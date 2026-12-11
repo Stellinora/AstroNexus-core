@@ -1,0 +1,11 @@
+{
+  "name": "@astronexus/dsh-domain",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Framework-free domain logic shared by the AstroNexus plugins: memory, experience, episodes, and executor contracts.",
+  "exports": {
+    "./*": "./*"
+  },
+  "files": ["*.ts", "memory", "experience", "episode", "executor", "search"]
+}

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { AgentRegistry, descriptorFromConfig } from "../../src/domain/executor/registry.ts";
+import { AgentRegistry, descriptorFromConfig } from "@astronexus/dsh-domain/executor/registry.ts";
 
 test("config defaults fill in a usable descriptor", () => {
   const descriptor = descriptorFromConfig(

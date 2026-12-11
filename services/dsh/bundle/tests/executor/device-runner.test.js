@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { AgentRegistry } from "../../src/domain/executor/registry.ts";
-import { SqliteTaskStore } from "../../src/domain/executor/sqlite-store.ts";
+import { AgentRegistry } from "@astronexus/dsh-domain/executor/registry.ts";
+import { SqliteTaskStore } from "@astronexus/dsh-domain/executor/sqlite-store.ts";
 import { apply } from "../../src/executor/gateway.js";
 
 const RUNNER = new URL("../../src/executor/device-runner/runner.mjs", import.meta.url).pathname;

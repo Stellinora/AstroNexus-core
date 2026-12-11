@@ -1,1 +1,6 @@
 storeDir: .pnpm-store
+
+# 插件按功能拆成多个包（docs/24），它们互相引用靠 workspace 链接，
+# 不靠手工 symlink，也不靠发布到 npm。
+packages:
+  - 'packages/*'

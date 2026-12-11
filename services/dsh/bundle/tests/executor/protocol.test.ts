@@ -9,7 +9,7 @@ import {
   parseLog,
   parsePull,
   parseReport,
-} from "../../src/domain/executor/protocol.ts";
+} from "@astronexus/dsh-domain/executor/protocol.ts";
 
 test("bearer tokens are parsed strictly", () => {
   assert.equal(bearerToken("Bearer abc.123"), "abc.123");
