@@ -34,6 +34,8 @@ import {
   parseReport,
 } from "@astronexus/dsh-domain/executor/protocol.ts";
 
+import { RequestBroker } from "./requests.js";
+
 /** Stable Loader identity. */
 const name = "astronexus-gateway";
 
@@ -75,15 +77,27 @@ function apply(ctx, config = {}) {
   const ownsStore = embedded === undefined;
 
   /**
-   * The one handle every device-facing plugin reads. `dispatch` is deliberately not here yet:
-   * request/response lands in this plugin next, and callers should depend on the service shape
-   * rather than on a second import path.
+   * The one handle every device-facing plugin reads. It carries the queue, the registry, and the
+   * waiting half of the request/response layer: a plugin that needs to ask a device a question
+   * calls `request` here instead of importing the broker, so there is one place to change when
+   * the transport grows.
    */
+  const requests = new RequestBroker({
+    tasks,
+    agents,
+    now: () => Date.now(),
+    pollMs: Number(config.requestPollMs ?? 100),
+    defaultTimeoutMs: Number(config.requestTimeoutMs ?? 15_000),
+  });
   const service = {
     tasks,
     agents,
     leaseTtlMs,
     staleAfterMs,
+    /** Submit one request task and wait for the answer; see requests.js. */
+    request: (request) => requests.request(request),
+    /** The broker itself, for callers that would rather hold it than call through us. */
+    requests,
     /** Whether this deployment can accept inbound device connections at all. */
     inbound: false,
   };

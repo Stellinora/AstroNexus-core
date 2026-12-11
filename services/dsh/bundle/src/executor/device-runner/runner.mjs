@@ -168,6 +168,20 @@ async function helloWithRetry() {
 }
 
 async function runTask(envelope) {
+  // Request/response tasks are not implemented here yet: the cloud side is, and
+  // docs/27 §六 says a device must not read a path the cloud names until there is a local root
+  // allow-list. Until that decision is made, say "unsupported" out loud instead of running the
+  // task through a handler that happens to match its `requires`.
+  if (envelope.kind === "request") {
+    const op = envelope.payload?.op ?? "unknown";
+    log(`task ${envelope.taskId} is a request (${op}) -> unsupported`);
+    await report(envelope.lease.leaseId, envelope.taskId, {
+      kind: "failed",
+      error: `unsupported: request op "${op}" (this runner has no request layer yet)`,
+      retryable: false,
+    });
+    return;
+  }
   if (mode === "acp") return runAcpTask(envelope);
   if (mode === "dsh") return runDshTask(envelope);
   const { taskId, lease } = envelope;

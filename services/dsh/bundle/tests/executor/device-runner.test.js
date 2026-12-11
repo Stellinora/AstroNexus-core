@@ -425,8 +425,16 @@ function send(res, payload) {
   res.end(body);
 }
 
-function envelope({ taskId, objective, requires, leaseId = `lease-${taskId}` }) {
-  return { taskId, objective, requires, attempt: 1, lease: { leaseId, expiresAt: Date.now() + 60_000 } };
+function envelope({ taskId, objective, requires, kind, payload, leaseId = `lease-${taskId}` }) {
+  return {
+    taskId,
+    objective,
+    requires,
+    kind,
+    payload,
+    attempt: 1,
+    lease: { leaseId, expiresAt: Date.now() + 60_000 },
+  };
 }
 
 test("a runner never substitutes a capability the task did not ask for", async () => {
@@ -496,6 +504,35 @@ test("one failed pull does not end the process", async () => {
     assert.ok(reported, `task never finished after the failed pull; runner stderr:\n${stderr()}`);
     assert.equal(reported.outcome.kind, "done");
     assert.match(stderr(), /pull 失败（pull failed: HTTP 500/);
+  } finally {
+    child.kill("SIGTERM");
+    await cloud.close();
+  }
+});
+
+test("a request task is answered with unsupported, not run through a shell", async () => {
+  const cloud = await fakeCloud({
+    granted: ["fs.read", "shell"],
+    queue: [
+      envelope({
+        taskId: "t-probe",
+        objective: "probe /srv/acme-api",
+        requires: ["fs.read"],
+        kind: "request",
+        payload: { op: "probe", root: { device: "laptop", path: "/srv/acme-api" }, args: {} },
+      }),
+    ],
+  });
+  const { child, stderr } = cloud.spawnRunner({ ASTRO_CAPS: "fs.read,shell" });
+
+  try {
+    const reported = await waitFor(async () => cloud.reports.find((entry) => entry.taskId === "t-probe"));
+    assert.ok(reported, `no report; runner stderr:\n${stderr()}`);
+    // The cloud side waits for a verdict it can tell apart (docs/26 §六), so this must be a
+    // failure whose text starts with "unsupported" — not a generic error, and not a shell run.
+    assert.equal(reported.outcome.kind, "failed");
+    assert.match(reported.outcome.error, /^unsupported: request op "probe"/);
+    assert.equal(reported.outcome.retryable, false);
   } finally {
     child.kill("SIGTERM");
     await cloud.close();
