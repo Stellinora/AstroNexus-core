@@ -277,8 +277,8 @@ test("provide/consume share one name definition", () => {
   assert.equal(constants.get("MEMORY_SERVICE"), "astronexusMemory");
   const gateway = readFileSync(join(ROOT, "packages/gateway/index.js"), "utf8");
   assert.match(gateway, /ctx\.provide\(GATEWAY_SERVICE, service\)/);
-  const orchestrate = readFileSync(join(ROOT, "services/dsh/bundle/src/orchestrate/index.js"), "utf8");
+  const orchestrate = readFileSync(join(ROOT, "packages/orchestrate/index.js"), "utf8");
   assert.match(orchestrate, /readGatewayService\(ctx\)/);
-  const memory = readFileSync(join(ROOT, "services/dsh/bundle/src/memory/index.js"), "utf8");
+  const memory = readFileSync(join(ROOT, "packages/memory/index.js"), "utf8");
   assert.match(memory, /ctx\.provide\(MEMORY_SERVICE, memoryService\)/);
 });

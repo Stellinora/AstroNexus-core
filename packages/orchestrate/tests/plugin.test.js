@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { apply } from "../../src/orchestrate/index.js";
+import { apply } from "@astronexus/dsh-plugin-orchestrate";
 import { apply as applyGateway } from "@astronexus/dsh-plugin-gateway";
 
 function createContext({ approval, extraServices } = {}) {

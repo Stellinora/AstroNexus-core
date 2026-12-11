@@ -172,6 +172,15 @@ importers:
       '@astronexus/dsh-plugin-gateway':
         specifier: workspace:*
         version: link:packages/gateway
+      '@astronexus/dsh-plugin-memory':
+        specifier: workspace:*
+        version: link:packages/memory
+      '@astronexus/dsh-plugin-orchestrate':
+        specifier: workspace:*
+        version: link:packages/orchestrate
+      '@astronexus/dsh-plugin-reflect':
+        specifier: workspace:*
+        version: link:packages/reflect
     devDependencies:
       '@types/node':
         specifier: ^24.19.2
@@ -186,6 +195,24 @@ importers:
   packages/domain: {}
 
   packages/gateway:
+    dependencies:
+      '@astronexus/dsh-domain':
+        specifier: workspace:*
+        version: link:../domain
+
+  packages/memory:
+    dependencies:
+      '@astronexus/dsh-domain':
+        specifier: workspace:*
+        version: link:../domain
+
+  packages/orchestrate:
+    dependencies:
+      '@astronexus/dsh-domain':
+        specifier: workspace:*
+        version: link:../domain
+
+  packages/reflect:
     dependencies:
       '@astronexus/dsh-domain':
         specifier: workspace:*

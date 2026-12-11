@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { SqliteEpisodeStore } from "@astronexus/dsh-domain/episode/sqlite-store.ts";
 import { SqliteExperienceStore } from "@astronexus/dsh-domain/experience/sqlite-store.ts";
 import { SqliteMemoryStore } from "@astronexus/dsh-domain/memory/sqlite-store.ts";
-import { parseReflectionOutput, reflectOnce } from "../../src/reflect/index.js";
+import { parseReflectionOutput, reflectOnce } from "@astronexus/dsh-plugin-reflect";
 
 const OUTPUT = JSON.stringify({
   knowledge: [{ kind: "fact", text: "部署端口是 3080" }],

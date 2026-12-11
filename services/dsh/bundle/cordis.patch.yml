@@ -649,19 +649,20 @@
     - id: astronexus-theme
       name: '@astronexus/dsh-bundle'
     - id: astronexus-memory
-      name: '@astronexus/dsh-bundle/memory'
+      name: '@astronexus/dsh-plugin-memory'
     - id: astronexus-reflect
-      name: '@astronexus/dsh-bundle/reflect'
+      name: '@astronexus/dsh-plugin-reflect'
     # 连接层：队列、设备注册表、租约回收、入站协议。放在 orchestrate 之前，
     # 因为它提供的 astronexusGateway 是后者的注入依赖。
     - id: astronexus-gateway
       name: '@astronexus/dsh-plugin-gateway'
     - id: astronexus-orchestrate
-      name: '@astronexus/dsh-bundle/orchestrate'
+      name: '@astronexus/dsh-plugin-orchestrate'
     # 出站传输（ssh + ACP）暂不启用：只走反向连接，见 docs/21 与 ADR 0007 修订。
-    # 代码与用例保留在 src/executor/acp/，需要低延迟局域网场景时再挂这一行：
+    # 代码在 gateway 包里（入站与出站同属一个连接层，见 docs/24），需要低延迟局域网
+    # 场景时再挂这一行：
     # - id: astronexus-executor-acp
-    #   name: '@astronexus/dsh-bundle/executor/acp'
+    #   name: '@astronexus/dsh-plugin-gateway/acp'
 
 # ============================================================================
 # 去 DeepSeek 化（2026-12）：本部署不使用 DeepSeek 的托管服务，

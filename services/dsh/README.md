@@ -22,13 +22,20 @@ services/dsh/
 
 ## 插件
 
+插件已经按功能独立成包（docs/24），bundle 只剩界面品牌与设备端脚本：
+
 | 插件 | 入口 | ctx 注册 |
 |---|---|---|
-| memory | `@astronexus/dsh-bundle/memory` | `ctx.memory` 服务 + 模型工具 + MCP |
-| reflect | `@astronexus/dsh-bundle/reflect` | 定时/租约循环，消费 memory 的 jobs |
-| orchestrate | `@astronexus/dsh-bundle/orchestrate` | 任务状态 + ACP 委派 + 检索注入 |
+| theme | `@astronexus/dsh-bundle`（`.`） | 只有客户端 CSS，宿主入口是空函数 |
+| memory | `@astronexus/dsh-plugin-memory` | `astronexusMemory` 服务 + 12 个工具 + 2 段提示词 |
+| reflect | `@astronexus/dsh-plugin-reflect` | 定时/回合结束调 LLM，只有 `inject`，没有工具 |
+| gateway | `@astronexus/dsh-plugin-gateway` | `astronexusGateway` 服务 + 入站路由 + 请求等待方；出站在 `./acp` |
+| orchestrate | `@astronexus/dsh-plugin-orchestrate` | 4 个 `agent_*` 工具 + 花名册 + 审批门 |
+| workspace | `@astronexus/dsh-plugin-workspace` | 6 个工具 + 2 个斜杠命令（信任根） |
 
-入口文件只做 `apply(ctx)` 注册；算法与存储都在 `src/domain/`，不 import `@deepseek-ai/*`。
+每个入口只做 `apply(ctx)` 注册；算法与存储在 `packages/domain`，都不 import `@deepseek-ai/*`
+（依赖规则 `no-dsh-outside-dsh-host` 强制）。设备端参考实现
+（`src/executor/device-runner/runner.mjs`）暂时留在 bundle 里。
 
 ## 组装顺序
 

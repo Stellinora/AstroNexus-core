@@ -1,0 +1,9 @@
+{
+  "name": "@astronexus/dsh-plugin-memory",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Memory: knowledge, experience and episode stores behind 12 tools, two prompt injections and three hooks. Provides astronexusMemory to siblings.",
+  "exports": { ".": "./index.js" },
+  "dependencies": { "@astronexus/dsh-domain": "workspace:*" }
+}

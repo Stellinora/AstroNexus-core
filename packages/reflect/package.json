@@ -1,0 +1,9 @@
+{
+  "name": "@astronexus/dsh-plugin-reflect",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Reflection worker: turn finished episodes into knowledge and experience with one LLM call per batch. No tools of its own.",
+  "exports": { ".": "./index.js" },
+  "dependencies": { "@astronexus/dsh-domain": "workspace:*" }
+}

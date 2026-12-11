@@ -1,0 +1,9 @@
+{
+  "name": "@astronexus/dsh-plugin-orchestrate",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Task orchestration: the four agent_* tools, the roster prompt block and the approval gate. Delegates, never executes; the queue belongs to the gateway.",
+  "exports": { ".": "./index.js" },
+  "dependencies": { "@astronexus/dsh-domain": "workspace:*" }
+}

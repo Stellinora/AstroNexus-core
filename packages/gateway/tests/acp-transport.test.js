@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import { AgentRegistry } from "@astronexus/dsh-domain/executor/registry.ts";
 import { SqliteTaskStore } from "@astronexus/dsh-domain/executor/sqlite-store.ts";
-import { apply } from "../../src/executor/acp/index.js";
+import { apply } from "@astronexus/dsh-plugin-gateway/acp";
 
 /** A stand-in for `dsh --profile acp`: same wire methods, one tool call, one long sentence. */
 const FAKE_ACP = `

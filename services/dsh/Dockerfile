@@ -42,6 +42,12 @@ COPY services/dsh/bundle ./bundle
 # 被四个插件包共用，所以单独成包（docs/24）。
 COPY packages/domain ./domain
 COPY packages/gateway ./gateway
+# 反思 Worker：独立包，只读 episode 与写记忆/经验，自己不带工具
+COPY packages/reflect ./reflect
+# 记忆：12 个工具 + 两段提示词注入 + 三个事件钩子，提供 astronexusMemory
+COPY packages/memory ./memory
+# 编排：4 个 agent_* 工具 + 花名册 + 审批门，委派但不执行
+COPY packages/orchestrate ./orchestrate
 # 工作区信任根：独立包，和 bundle 分开装，避免又挤成一个包
 COPY packages/workspace ./workspace
 COPY services/dsh/brand ./brand
@@ -56,6 +62,9 @@ RUN set -eux; \
     mkdir -p /opt/astronexus/node_modules/@astronexus; \
     ln -sfn ../../domain /opt/astronexus/node_modules/@astronexus/dsh-domain; \
     ln -sfn ../../gateway /opt/astronexus/node_modules/@astronexus/dsh-plugin-gateway; \
+    ln -sfn ../../reflect /opt/astronexus/node_modules/@astronexus/dsh-plugin-reflect; \
+    ln -sfn ../../memory /opt/astronexus/node_modules/@astronexus/dsh-plugin-memory; \
+    ln -sfn ../../orchestrate /opt/astronexus/node_modules/@astronexus/dsh-plugin-orchestrate; \
     node -e "const fs=require('fs');const p='/opt/astronexus/bundle/package.json';const d=JSON.parse(fs.readFileSync(p,'utf8'));delete d.dependencies;fs.writeFileSync(p,JSON.stringify(d,null,2)+'\\n');"; \
     node -e "import('/opt/astronexus/node_modules/@astronexus/dsh-domain/executor/protocol.ts').then(()=>console.log('domain 可解析'))" --experimental-strip-types
 
@@ -86,6 +95,12 @@ RUN set -eux; \
     dsh plugin --profile astronexus-web add /opt/astronexus/workspace; \
     dsh plugin --profile astronexus add /opt/astronexus/gateway; \
     dsh plugin --profile astronexus-web add /opt/astronexus/gateway; \
+    dsh plugin --profile astronexus add /opt/astronexus/reflect; \
+    dsh plugin --profile astronexus-web add /opt/astronexus/reflect; \
+    dsh plugin --profile astronexus add /opt/astronexus/memory; \
+    dsh plugin --profile astronexus-web add /opt/astronexus/memory; \
+    dsh plugin --profile astronexus add /opt/astronexus/orchestrate; \
+    dsh plugin --profile astronexus-web add /opt/astronexus/orchestrate; \
     dsh --profile astronexus --dump-config > /opt/astronexus/composed-headless.yml; \
     dsh --profile astronexus-web --dump-config > /opt/astronexus/composed-web.yml; \
     grep -q 'headless-runner' /opt/astronexus/composed-headless.yml; \

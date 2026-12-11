@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { apply as applyGateway } from "@astronexus/dsh-plugin-gateway";
-import { apply as applyOrchestrate } from "../../src/orchestrate/index.js";
+import { apply as applyOrchestrate } from "@astronexus/dsh-plugin-orchestrate";
 
 const TOKEN = "loop-token";
 const PATH = "/_astronexus/loop";
