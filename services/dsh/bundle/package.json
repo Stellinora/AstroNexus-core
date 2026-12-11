@@ -29,7 +29,6 @@
     "./memory": "./src/memory/index.js",
     "./reflect": "./src/reflect/index.js",
     "./orchestrate": "./src/orchestrate/index.js",
-    "./executor/gateway": "./src/executor/gateway.js",
     "./executor/acp": "./src/executor/acp/index.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./locale/*.json": "./locale/*.json",

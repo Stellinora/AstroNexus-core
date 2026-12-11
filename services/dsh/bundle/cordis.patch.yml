@@ -652,6 +652,10 @@
       name: '@astronexus/dsh-bundle/memory'
     - id: astronexus-reflect
       name: '@astronexus/dsh-bundle/reflect'
+    # 连接层：队列、设备注册表、租约回收、入站协议。放在 orchestrate 之前，
+    # 因为它提供的 astronexusGateway 是后者的注入依赖。
+    - id: astronexus-gateway
+      name: '@astronexus/dsh-plugin-gateway'
     - id: astronexus-orchestrate
       name: '@astronexus/dsh-bundle/orchestrate'
     # 出站传输（ssh + ACP）暂不启用：只走反向连接，见 docs/21 与 ADR 0007 修订。

@@ -20,6 +20,7 @@
     "typescript": "^5.7.0"
   },
   "dependencies": {
-    "@astronexus/dsh-domain": "workspace:*"
+    "@astronexus/dsh-domain": "workspace:*",
+    "@astronexus/dsh-plugin-gateway": "workspace:*"
   }
 }

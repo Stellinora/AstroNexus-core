@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { apply } from "../../src/orchestrate/index.js";
+import { apply as applyGateway } from "@astronexus/dsh-plugin-gateway";
 
 function createContext({ approval, extraServices } = {}) {
   const disposers = [];
@@ -44,15 +45,18 @@ function createContext({ approval, extraServices } = {}) {
 
 function boot(options = {}) {
   const ctx = createContext(options);
-  apply(ctx, {
+  const connection = {
     dbPath: ":memory:",
     agents: [
       { agentId: "pc-dev", declared: ["shell", "fs.write", "git"], label: "开发机" },
       // Devices start offline until they announce themselves; mark it online as a hello would.
       { agentId: "phone", kind: "device", declared: ["notify", "clipboard"], online: true },
     ],
-    ...options.config,
-  });
+    ...options.connection,
+  };
+  // gateway 先装，orchestrate 注入它提供的 astronexusGateway。
+  applyGateway(ctx, connection);
+  apply(ctx, { ...options.config });
   return ctx;
 }
 
@@ -71,7 +75,7 @@ test("orchestrate registers its tools, service, and roster context", () => {
       "agent_list",
       "agent_status",
     ]);
-    const service = ctx.get("astronexus");
+    const service = ctx.get("astronexusGateway");
     assert.ok(service?.tasks);
     assert.ok(service?.agents);
 
@@ -208,7 +212,8 @@ test("omitting requires does not bypass the approval gate", async () => {
 
 test("a trusted executor delegates its high-risk capabilities without approval", async () => {
   const ctx = boot({
-    config: {
+    // agents 归 gateway 了，所以走 connection 而不是 orchestrate 的 config
+    connection: {
       agents: [{ agentId: "pc-dev", kind: "dsh", declared: ["shell"], trusted: true }],
     },
   });
@@ -325,7 +330,7 @@ test("delegate prefixes the objective with a bounded memory brief", async () => 
       { objective: "重新部署服务", agentId: "phone" },
       {},
     );
-    const stored = await ctx.get("astronexus").tasks.get(delegated.taskId);
+    const stored = await ctx.get("astronexusGateway").tasks.get(delegated.taskId);
     assert.match(stored.objective, /重新部署服务/);
     assert.match(stored.objective, /部署端口是 3080/);
     assert.match(stored.objective, /先确认旧实例已停止/);
@@ -342,7 +347,7 @@ test("delegate leaves the objective untouched without a memory service", async (
       { objective: "  原样任务  ", agentId: "phone" },
       {},
     );
-    const stored = await ctx.get("astronexus").tasks.get(delegated.taskId);
+    const stored = await ctx.get("astronexusGateway").tasks.get(delegated.taskId);
     assert.equal(stored.objective, "原样任务");
   } finally {
     ctx.dispose();

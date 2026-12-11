@@ -1,41 +1,26 @@
-import { homedir } from "node:os";
-import { join } from "node:path";
-
 import { selectExperienceForInjection } from "@astronexus/dsh-domain/experience/inject.ts";
 import { capabilityRisk, highRiskCapabilities, satisfies } from "@astronexus/dsh-domain/executor/capabilities.ts";
-import { AgentRegistry } from "@astronexus/dsh-domain/executor/registry.ts";
-import { SqliteTaskStore } from "@astronexus/dsh-domain/executor/sqlite-store.ts";
 
 export const name = "astronexus-orchestrate";
-export const inject = ["systemPrompt", "tools"];
+export const inject = ["systemPrompt", "tools", "astronexusGateway"];
 
 const TEXT_BLOCK = "text";
 
 export function apply(ctx, config = {}) {
-  const home = process.env.DSH_HOME || join(homedir(), ".dsh");
-  const dbPath = config.dbPath || join(home, "memory", "memory.db");
-  const leaseTtlMs = Number(config.leaseTtlMs ?? 5 * 60 * 1000);
-  const reapIntervalMs = Number(config.reapIntervalMs ?? 15_000);
-  const staleAfterMs = Number(config.staleAfterMs ?? 5 * 60 * 1000);
   const projectId = config.projectId ?? null;
   const log = (...args) => {
     if (config.debug === true) console.error("[astronexus-orchestrate]", ...args);
   };
 
-  const store = new SqliteTaskStore(dbPath, { leaseTtlMs });
-  const registry = new AgentRegistry(config.agents ?? [], { leaseTtlMs });
+  // 连接层已经完全搬进 gateway 插件：队列、设备注册表、租约回收都归它。
+  // 这里只负责“派不派、派给谁、要不要审批”，不再自己开数据库。
+  const gateway = readService(ctx, "astronexusGateway");
+  if (!gateway) throw new Error("orchestrate requires the gateway service (astronexusGateway)");
+  const store = gateway.tasks;
+  const registry = gateway.agents;
   const approval = readService(ctx, "approval");
   const memory = readService(ctx, "astronexusMemory");
   const injectMemory = config.injectMemory !== false;
-
-  // One shared handle for the transport plugins (docs/20 §十一). Only this plugin owns the
-  // store, so the queue keeps a single writer.
-  const service = {
-    tasks: store,
-    agents: registry,
-    leaseTtlMs,
-  };
-  ctx.effect(() => ctx.provide("astronexus", service));
 
   ctx.effect(() =>
     ctx.systemPrompt.context({
@@ -55,26 +40,7 @@ export function apply(ctx, config = {}) {
   ctx.effect(() => ctx.tools.register(agentCancelTool(store)));
   ctx.effect(() => ctx.tools.register(agentListTool(registry)));
 
-  // Registered before the timer so it unwinds last: clear the interval, then close the store.
-  ctx.effect(() => () => {
-    store.close().catch(() => {});
-  });
-
-  const timer = setInterval(() => {
-    const now = Date.now();
-    // Stale devices stop being routing candidates in the same pass that reclaims their leases.
-    const dropped = registry.expireStale(now, staleAfterMs);
-    if (dropped.length > 0) log("offline:", dropped.map((agent) => agent.agentId).join(","));
-    store.reapExpired(now).then(
-      (reaped) => {
-        if (reaped.length > 0) log("reaped", reaped.length);
-      },
-      (error) => log("reap error", error && error.message ? error.message : error),
-    );
-  }, reapIntervalMs);
-  if (typeof timer.unref === "function") timer.unref();
-
-  ctx.effect(() => () => clearInterval(timer));
+  // 回收与 close 都归 gateway：队列只有它一个所有者，这里不再持有生命周期。
 }
 
 /**

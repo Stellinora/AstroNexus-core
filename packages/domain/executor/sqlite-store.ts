@@ -488,6 +488,8 @@ export class SqliteTaskStore implements TaskStore {
   }
 
   async close(): Promise<void> {
+    // 幂等：队列的所有权搬过插件，交接期间可能有两处各关一次。
+    if (this.#db.isOpen === false) return;
     this.#db.close();
   }
 

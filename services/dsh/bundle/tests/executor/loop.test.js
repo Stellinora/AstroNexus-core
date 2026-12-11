@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { apply as applyGateway } from "../../src/executor/gateway.js";
+import { apply as applyGateway } from "@astronexus/dsh-plugin-gateway";
 import { apply as applyOrchestrate } from "../../src/orchestrate/index.js";
 
 const TOKEN = "loop-token";
@@ -70,20 +70,20 @@ test("delegate → device pull → report → status, over real HTTP", async () 
   });
 
   try {
-    applyOrchestrate(ctx, {
+    // gateway 先装：orchestrate 注入 astronexusGateway，真实宿主里由 inject 保证顺序，
+    // 测试里没有那套调度，所以要按依赖顺序手动装。
+    applyGateway(ctx, {
       dbPath: join(dir, "memory.db"),
       agents: [
         // A device starts offline; the hello below is what makes it routable.
         { agentId: "phone", kind: "device", declared: ["notify"], allow: ["notify"] },
       ],
-      reapIntervalMs: 60_000,
-    });
-    applyGateway(ctx, {
       path: PATH,
       tokens: { [TOKEN]: "phone" },
       pullTimeoutMs: 300,
       pollMs: 20,
     });
+    applyOrchestrate(ctx, { reapIntervalMs: 60_000 });
 
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     const origin = `http://127.0.0.1:${server.address().port}${PATH}`;

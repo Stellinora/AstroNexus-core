@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import { AgentRegistry } from "@astronexus/dsh-domain/executor/registry.ts";
 import { SqliteTaskStore } from "@astronexus/dsh-domain/executor/sqlite-store.ts";
-import { apply } from "../../src/executor/gateway.js";
+import { apply } from "@astronexus/dsh-plugin-gateway";
 
 const TOKEN = "secret-token";
 const BASE_PATH = "/_astronexus/test";

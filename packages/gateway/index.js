@@ -1,3 +1,28 @@
+/**
+ * Device gateway: the single connection layer for every device-cloud link.
+ *
+ * It owns three things that used to be scattered:
+ *
+ *   1. the device registry — who exists, what they can do, whether they are reachable;
+ *   2. the task queue — one SQLite store, one writer, leases and reaping;
+ *   3. the inbound protocol — hello / pull / heartbeat / report / event / log.
+ *
+ * Everything that talks to a device depends on the service this plugin provides
+ * (`astronexusGateway`) instead of opening its own store or connection state. That keeps one
+ * authoritative answer to "who is online" and "what is queued", which is the whole point of
+ * making this one plugin rather than a transport helper.
+ *
+ * The HTTP route is registered only when a web server exists: a headless profile has no
+ * `webServer`, and there the gateway still serves its queue and registry to other plugins, it
+ * just has no inbound door. That is why `webServer` is read optionally instead of injected.
+ *
+ * @module @astronexus/dsh-plugin-gateway
+ */
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+import { AgentRegistry } from "@astronexus/dsh-domain/executor/registry.ts";
+import { SqliteTaskStore } from "@astronexus/dsh-domain/executor/sqlite-store.ts";
 import {
   MAX_BODY_BYTES,
   ProtocolError,
@@ -9,42 +34,126 @@ import {
   parseReport,
 } from "@astronexus/dsh-domain/executor/protocol.ts";
 
-export const name = "astronexus-executor-gateway";
-export const inject = ["webServer", "astronexus"];
+/** Stable Loader identity. */
+const name = "astronexus-gateway";
+
+/** No hard service dependency: `webServer` is read optionally, see the module comment. */
+const inject = [];
+
+/** Read a service without making it a hard activation requirement. */
+function optionalService(ctx, service) {
+  try {
+    // `get` may be a real registry that knows nothing about property-style services
+    // (a test harness, or a host that only sets ctx[name]); fall back before giving up.
+    const viaGetter = typeof ctx.get === "function" ? ctx.get(service) : undefined;
+    return viaGetter ?? ctx[service];
+  } catch {
+    return undefined;
+  }
+}
 
 /**
- * Inbound transport for `device` executors.
- *
- * A phone cannot host an inbound port, so it dials out and long-polls `pull`. Everything runs
- * on the existing Web listener (same port, same TLS), which is why this plugin injects
- * `webServer`: a headless profile has none and must not mount it.
+ * Build the queue, the registry, and the plugin's service handle.
+ * @param ctx - plugin context.
+ * @param config - row configuration.
  */
-export function apply(ctx, config = {}) {
-  const basePath = (config.path || "/_astronexus/executor").replace(/\/+$/, "");
+function apply(ctx, config = {}) {
+  const home = process.env.DSH_HOME || join(homedir(), ".dsh");
+  const dbPath = config.dbPath || join(home, "memory", "memory.db");
+  const leaseTtlMs = Number(config.leaseTtlMs ?? 5 * 60 * 1000);
+  const reapIntervalMs = Number(config.reapIntervalMs ?? 15_000);
+  const staleAfterMs = Number(config.staleAfterMs ?? 5 * 60 * 1000);
+  const log = (...args) => {
+    if (config.debug === true) console.error("[astronexus-gateway]", ...args);
+  };
+
+  // 嵌入接缝：组合方（组合部署或测试）可以把自己的队列与注册表交进来，
+  // 这时网关只负责协议、不负责生命周期。默认自己建，自己管。
+  const embedded = optionalService(ctx, "astronexus");
+  const tasks = embedded?.tasks ?? new SqliteTaskStore(dbPath, { leaseTtlMs });
+  const agents = embedded?.agents ?? new AgentRegistry(config.agents ?? [], { leaseTtlMs });
+  const ownsStore = embedded === undefined;
+
+  /**
+   * The one handle every device-facing plugin reads. `dispatch` is deliberately not here yet:
+   * request/response lands in this plugin next, and callers should depend on the service shape
+   * rather than on a second import path.
+   */
+  const service = {
+    tasks,
+    agents,
+    leaseTtlMs,
+    staleAfterMs,
+    /** Whether this deployment can accept inbound device connections at all. */
+    inbound: false,
+  };
+  // 测试或极简宿主可能没有 provide；此时网关仍可被嵌入方直接使用。
+  if (typeof ctx.provide === "function") {
+    ctx.effect(() => ctx.provide("astronexusGateway", service));
+  }
+
+  // Close the store last: the reaper below is cleared first, so no write races the close.
+  // An embedded queue belongs to its owner; closing it here would pull it out from under them.
+  if (ownsStore) {
+    ctx.effect(() => () => {
+      tasks.close().catch(() => {});
+    });
+  }
+
+  const timer = setInterval(() => {
+    const now = Date.now();
+    // Stale devices stop being routing candidates in the same pass that reclaims their leases.
+    const dropped = agents.expireStale(now, staleAfterMs);
+    if (dropped.length > 0) log("offline:", dropped.map((agent) => agent.agentId).join(","));
+    tasks.reapExpired(now).then(
+      (reaped) => {
+        if (reaped.length > 0) log("reaped", reaped.length);
+      },
+      (error) => log("reap error", error && error.message ? error.message : error),
+    );
+  }, reapIntervalMs);
+  if (typeof timer.unref === "function") timer.unref();
+  ctx.effect(() => () => clearInterval(timer));
+
+  const webServer = optionalService(ctx, "webServer");
+  if (webServer && typeof webServer.register === "function") {
+    service.inbound = true;
+    ctx.effect(() =>
+      webServer.register({
+        kind: "prefix",
+        path: String(config.path || "/_astronexus/executor").replace(/\/+$/, ""),
+        handler: inbound(config, service, log),
+      }),
+    );
+  } else {
+    log("no web server: queue and registry stay available, inbound route not registered");
+  }
+}
+
+/**
+ * The inbound protocol handler.
+ * @param config - row configuration.
+ * @param service - the gateway service (queue + registry).
+ * @param log - debug logger.
+ * @returns a `node:http` request handler.
+ */
+function inbound(config, service, log) {
+  const basePath = String(config.path || "/_astronexus/executor").replace(/\/+$/, "");
   const tokens = new Map();
   for (const [token, agentId] of Object.entries(config.tokens ?? {})) {
     tokens.set(String(token), String(agentId));
   }
   const pullTimeoutMs = Number(config.pullTimeoutMs ?? 15_000);
   const pollMs = Number(config.pollMs ?? 250);
-  const log = (...args) => {
-    if (config.debug === true) console.error("[astronexus-gateway]", ...args);
-  };
-
-  const service = ctx.astronexus;
   const tasks = service.tasks;
   const agents = service.agents;
 
-  const handler = (req, res) => {
+  return (req, res) => {
     void dispatch(req, res).catch((error) => {
       log("unhandled", error && error.message ? error.message : error);
       if (!res.writableEnded) send(res, 500, { ok: false, error: { message: "internal error" } });
     });
   };
-
-  ctx.effect(() =>
-    ctx.webServer.register({ kind: "prefix", path: basePath, handler }),
-  );
 
   async function dispatch(req, res) {
     const method = methodOf(req.url, basePath);
@@ -56,7 +165,6 @@ export function apply(ctx, config = {}) {
       send(res, 405, { ok: false, error: { message: "POST only" } });
       return;
     }
-
     const token = bearerToken(req.headers.authorization);
     const agentId = token === undefined ? undefined : tokens.get(token);
     if (agentId === undefined) {
@@ -80,10 +188,7 @@ export function apply(ctx, config = {}) {
         case "pull":
           return send(res, 200, { ok: true, result: await pull(agentId, body, req) });
         case "heartbeat":
-          return send(res, 200, {
-            ok: true,
-            result: await heartbeat(stringField(body, "leaseId")),
-          });
+          return send(res, 200, { ok: true, result: await heartbeat(stringField(body, "leaseId")) });
         case "report": {
           const report = parseReport(body);
           if (report.taskId === "" || report.leaseId === "") throw new ProtocolError("body", "incomplete");
@@ -144,11 +249,7 @@ export function apply(ctx, config = {}) {
       };
     }
     agents.markSeen(agentId, Date.now());
-    return {
-      accepted: true,
-      granted: [...agents.effective(agentId)],
-      leaseTtlMs: descriptor.leaseTtlMs,
-    };
+    return { accepted: true, granted: [...agents.effective(agentId)], leaseTtlMs: descriptor.leaseTtlMs };
   }
 
   async function pull(agentId, body, req) {
@@ -165,12 +266,7 @@ export function apply(ctx, config = {}) {
     });
 
     for (;;) {
-      const granted = await tasks.claim({
-        agentId,
-        capacity: budget,
-        now: Date.now(),
-        leaseTtlMs: descriptor.leaseTtlMs,
-      });
+      const granted = await tasks.claim({ agentId, capacity: budget, now: Date.now(), leaseTtlMs: descriptor.leaseTtlMs });
       if (granted.length > 0) return { tasks: granted };
       if (closed || Date.now() >= deadline) return { tasks: [] };
       await sleep(Math.min(pollMs, Math.max(0, deadline - Date.now())));
@@ -212,24 +308,18 @@ async function readJson(req) {
   try {
     return JSON.parse(Buffer.concat(chunks).toString("utf8"));
   } catch {
-    throw new Error("invalid JSON body");
+    throw new Error("invalid json");
   }
 }
 
 function send(res, status, payload) {
-  if (res.writableEnded) return;
   const body = JSON.stringify(payload);
-  res.writeHead(status, {
-    "content-type": "application/json; charset=utf-8",
-    "content-length": Buffer.byteLength(body),
-    "cache-control": "no-store",
-  });
+  res.writeHead(status, { "content-type": "application/json", "content-length": Buffer.byteLength(body) });
   res.end(body);
 }
 
 function sleep(ms) {
-  return new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    if (typeof timer.unref === "function") timer.unref();
-  });
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
+
+export { apply, inject, name };

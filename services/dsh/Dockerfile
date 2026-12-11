@@ -41,6 +41,7 @@ COPY services/dsh/bundle ./bundle
 # domain 是共享的纯逻辑层（memory / experience / episode / executor 的契约与存储实现），
 # 被四个插件包共用，所以单独成包（docs/24）。
 COPY packages/domain ./domain
+COPY packages/gateway ./gateway
 # 工作区信任根：独立包，和 bundle 分开装，避免又挤成一个包
 COPY packages/workspace ./workspace
 COPY services/dsh/brand ./brand
@@ -54,6 +55,7 @@ RUN chmod 755 /usr/local/bin/docker-entrypoint.sh
 RUN set -eux; \
     mkdir -p /opt/astronexus/node_modules/@astronexus; \
     ln -sfn ../../domain /opt/astronexus/node_modules/@astronexus/dsh-domain; \
+    ln -sfn ../../gateway /opt/astronexus/node_modules/@astronexus/dsh-plugin-gateway; \
     node -e "const fs=require('fs');const p='/opt/astronexus/bundle/package.json';const d=JSON.parse(fs.readFileSync(p,'utf8'));delete d.dependencies;fs.writeFileSync(p,JSON.stringify(d,null,2)+'\\n');"; \
     node -e "import('/opt/astronexus/node_modules/@astronexus/dsh-domain/executor/protocol.ts').then(()=>console.log('domain 可解析'))" --experimental-strip-types
 
@@ -82,6 +84,8 @@ RUN set -eux; \
     dsh plugin --profile astronexus-web add /opt/astronexus/bundle; \
     dsh plugin --profile astronexus add /opt/astronexus/workspace; \
     dsh plugin --profile astronexus-web add /opt/astronexus/workspace; \
+    dsh plugin --profile astronexus add /opt/astronexus/gateway; \
+    dsh plugin --profile astronexus-web add /opt/astronexus/gateway; \
     dsh --profile astronexus --dump-config > /opt/astronexus/composed-headless.yml; \
     dsh --profile astronexus-web --dump-config > /opt/astronexus/composed-web.yml; \
     grep -q 'headless-runner' /opt/astronexus/composed-headless.yml; \
