@@ -5,6 +5,7 @@ import { SqliteEpisodeStore } from "@astronexus/dsh-domain/episode/sqlite-store.
 import { selectExperienceForInjection } from "@astronexus/dsh-domain/experience/inject.ts";
 import { SqliteExperienceStore } from "@astronexus/dsh-domain/experience/sqlite-store.ts";
 import { SqliteMemoryStore } from "@astronexus/dsh-domain/memory/sqlite-store.ts";
+import { MEMORY_SERVICE } from "@astronexus/dsh-domain/executor/services.ts";
 
 export const name = "astronexus-memory";
 export const inject = ["systemPrompt", "tools"];
@@ -63,7 +64,7 @@ export function apply(ctx, config = {}) {
     boot: (request) => store.boot(request),
     searchSync: (query) => experience.searchSync(query),
   };
-  ctx.effect(() => ctx.provide("astronexusMemory", memoryService));
+  ctx.effect(() => ctx.provide(MEMORY_SERVICE, memoryService));
   let snapshot = store.boot({ tokenBudget, projectId });
   const refresh = () => {
     snapshot = store.boot({ tokenBudget, projectId });

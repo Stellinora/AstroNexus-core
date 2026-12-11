@@ -57,7 +57,7 @@ test("the acp transport drains one task through a session", async () => {
   const registry = new AgentRegistry([{ agentId: "pc", declared: ["shell"] }]);
   const disposers = [];
   const ctx = {
-    astronexus: { tasks: store, agents: registry, leaseTtlMs: 60_000 },
+    astronexusGateway: { tasks: store, agents: registry, leaseTtlMs: 60_000 },
     effect(fn) {
       const disposer = fn();
       if (typeof disposer === "function") disposers.push(disposer);
@@ -100,7 +100,7 @@ test("a machine that is not a configured dsh executor is skipped", async () => {
   const registry = new AgentRegistry([{ agentId: "phone", kind: "device" }]);
   const disposers = [];
   const ctx = {
-    astronexus: { tasks: store, agents: registry, leaseTtlMs: 60_000 },
+    astronexusGateway: { tasks: store, agents: registry, leaseTtlMs: 60_000 },
     effect(fn) {
       const disposer = fn();
       if (typeof disposer === "function") disposers.push(disposer);

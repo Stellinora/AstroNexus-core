@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 
 import { classifyFailure } from "@astronexus/dsh-domain/executor/failure.ts";
+import { GATEWAY_SERVICE, readGatewayService } from "@astronexus/dsh-domain/executor/services.ts";
 
 import {
   condenseUpdate,
@@ -16,7 +17,7 @@ import {
 } from "@astronexus/dsh-domain/executor/acp.ts";
 
 export const name = "astronexus-executor-acp";
-export const inject = ["astronexus"];
+export const inject = [GATEWAY_SERVICE];
 
 /**
  * Outbound transport for `dsh` executors: one supervised ACP session per configured machine.
@@ -38,7 +39,8 @@ export function apply(ctx, config = {}) {
 
   const warn = (...args) => console.error("[astronexus-acp]", ...args);
 
-  const service = ctx.astronexus;
+  // 连接层归 gateway：这里只借它的队列与设备注册表。
+  const service = readGatewayService(ctx);
   const machines = (config.agents ?? []).map((entry) => normalizeMachine(entry));
 
   // Cross-config mismatch is the most likely operator mistake: two lists name the same machine

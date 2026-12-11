@@ -34,6 +34,8 @@ import {
   parseReport,
 } from "@astronexus/dsh-domain/executor/protocol.ts";
 
+import { GATEWAY_SERVICE } from "@astronexus/dsh-domain/executor/services.ts";
+
 import { RequestBroker } from "./requests.js";
 
 /** Stable Loader identity. */
@@ -102,8 +104,9 @@ function apply(ctx, config = {}) {
     inbound: false,
   };
   // 测试或极简宿主可能没有 provide；此时网关仍可被嵌入方直接使用。
+  // 名字来自 domain 的常量：提供方和消费方共用一个定义，改名不会再变成「静默不激活」。
   if (typeof ctx.provide === "function") {
-    ctx.effect(() => ctx.provide("astronexusGateway", service));
+    ctx.effect(() => ctx.provide(GATEWAY_SERVICE, service));
   }
 
   // Close the store last: the reaper below is cleared first, so no write races the close.
@@ -262,7 +265,9 @@ function inbound(config, service, log) {
         reason: `kind mismatch: configured ${descriptor.kind}, declared ${parsed.kind}`,
       };
     }
-    agents.markSeen(agentId, Date.now());
+    // A device may report the build it runs; keeping it on the descriptor is what lets an
+    // operator see which machines still run an old runner (the roster shows it).
+    agents.markSeen(agentId, Date.now(), parsed.version);
     return { accepted: true, granted: [...agents.effective(agentId)], leaseTtlMs: descriptor.leaseTtlMs };
   }
 
