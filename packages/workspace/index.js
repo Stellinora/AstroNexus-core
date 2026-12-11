@@ -15,6 +15,8 @@
 import { readFile, readdir, rename, rm, mkdir, writeFile } from "node:fs/promises";
 import { join, posix, resolve, win32 } from "node:path";
 
+import { WORKSPACE_SERVICE } from "@astronexus/dsh-domain/executor/services.ts";
+
 /** Stable Loader identity. */
 const name = "astronexus-workspace";
 
@@ -233,6 +235,52 @@ const ROOTS_SCHEMA = { type: "array", items: ROOT_SCHEMA };
  */
 function apply(ctx, rawConfig) {
   const config = readConfig(rawConfig);
+
+  /**
+   * Read-only handle for sibling plugins (the communicator asks "which directory is this
+   * workspace pointing at, on which device").
+   *
+   * Deliberately read-only: writing the trust root stays behind the `workspace_*` tools, so a
+   * sibling cannot change what a workspace may reach as a side effect of asking about it.
+   */
+  const service = {
+    resolve: async (reference, options = {}) => {
+      const root = await storeRoot(config);
+      const definition = await requireDefinition(root, reference);
+      const intent = options.intent === "write" ? "write" : "read";
+      const picked = resolveRoot(definition, {
+        intent,
+        ...(options.device === undefined ? {} : { device: options.device }),
+        ...(options.name === undefined ? {} : { name: options.name }),
+      });
+      if (!picked.ok) {
+        return { ok: false, intent, reason: picked.reason, candidates: picked.candidates };
+      }
+      return {
+        ok: true,
+        intent,
+        root: publicRoot(picked.root),
+        workspaceId: definition.workspaceId,
+        workspaceName: definition.name,
+        ambiguous: picked.ambiguous,
+        candidates: picked.candidates,
+      };
+    },
+    list: async () => {
+      const root = await storeRoot(config);
+      const all = await readAll(root);
+      return all.map((definition) => ({
+        workspaceId: definition.workspaceId,
+        name: definition.name,
+        rootCount: definition.roots.length,
+      }));
+    },
+  };
+  // A minimal host (a test harness, or an embedder) may have no service registry; the tools
+  // still work, only siblings lose the read handle.
+  if (typeof ctx.provide === "function") {
+    ctx.effect(() => ctx.provide(WORKSPACE_SERVICE, service));
+  }
 
   ctx.tools.register({
     name: "workspace_create",

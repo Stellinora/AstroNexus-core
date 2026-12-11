@@ -18,7 +18,7 @@ if [[ -d "$image_profile" && -d "$user_profile" ]]; then
   done
 fi
 
-for bundle in /opt/astronexus/bundle /opt/astronexus/workspace /opt/astronexus/gateway /opt/astronexus/reflect /opt/astronexus/memory /opt/astronexus/orchestrate; do
+for bundle in /opt/astronexus/bundle /opt/astronexus/workspace /opt/astronexus/gateway /opt/astronexus/reflect /opt/astronexus/memory /opt/astronexus/orchestrate /opt/astronexus/communicator; do
   [[ -d "$bundle" ]] || continue
   dsh plugin --profile "$profile" add "$bundle" >/dev/null 2>&1 || true
 done

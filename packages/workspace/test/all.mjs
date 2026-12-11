@@ -4,11 +4,12 @@ import { join } from "node:path";
 import { apply, resolveRoot } from "../index.js";
 
 const store = await mkdtemp(join(tmpdir(), "ws-"));
-const tools = {}, cmds = {};
+const tools = {}, cmds = {}, provided = {};
 apply({
   tools: { register: (t) => { tools[t.name] = t; return () => {}; } },
   commands: { register: (c) => { cmds[c.name] = c; return () => {}; } },
   effect: (fn) => fn() ?? (() => {}),
+  provide: (name, value) => { provided[name] = value; },
 }, { storeRoot: store, tenant: "polaris", preset: "standard" });
 const exec = { signal: { throwIfAborted() {} } };
 let failures = 0;
@@ -66,6 +67,19 @@ const leftovers = (await readdir(join(store, w.workspaceId))).filter((f) => f.en
 check("无临时文件残留", leftovers.length === 0);
 
 check("resolveRoot 导出可用", resolveRoot(def, { intent: "write" }).ok === true);
+
+// 兄弟插件用的只读服务：communicator 靠它把「工作区 + 别名」翻译成 (device, path)
+const svc = provided.astronexusWorkspaces;
+check("提供 astronexusWorkspaces 服务", svc !== undefined && typeof svc.resolve === "function");
+const picked = await svc.resolve("acme", { name: "api" });
+check("服务能按别名选中设备目录",
+  picked.ok === true && picked.root.device === "lenovo" && picked.root.path === "/srv/acme-api",
+  JSON.stringify(picked));
+const missing = await svc.resolve("acme", { name: "nope" });
+check("服务对不存在的别名报 no-root 而不是抛错",
+  missing.ok === false && typeof missing.reason === "string", JSON.stringify(missing));
+const listed = await svc.list();
+check("服务能列出工作区", listed.length === 1 && listed[0].name === "acme" && listed[0].rootCount === 2, JSON.stringify(listed));
 
 await rm(store, { recursive: true, force: true });
 console.log(failures === 0 ? "\n全部通过" : `\n${failures} 项失败`);

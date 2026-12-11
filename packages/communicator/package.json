@@ -1,0 +1,9 @@
+{
+  "name": "@astronexus/dsh-plugin-communicator",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The tools that ask a device about a workspace directory (device_probe / device_list). No transport of its own: the gateway does the asking, the trust root does the addressing.",
+  "exports": { ".": "./index.js" },
+  "dependencies": { "@astronexus/dsh-domain": "workspace:*" }
+}

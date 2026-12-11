@@ -169,6 +169,9 @@ importers:
       '@astronexus/dsh-domain':
         specifier: workspace:*
         version: link:packages/domain
+      '@astronexus/dsh-plugin-communicator':
+        specifier: workspace:*
+        version: link:packages/communicator
       '@astronexus/dsh-plugin-gateway':
         specifier: workspace:*
         version: link:packages/gateway
@@ -191,6 +194,12 @@ importers:
       typescript:
         specifier: ^5.7.0
         version: 5.9.3
+
+  packages/communicator:
+    dependencies:
+      '@astronexus/dsh-domain':
+        specifier: workspace:*
+        version: link:../domain
 
   packages/domain: {}
 

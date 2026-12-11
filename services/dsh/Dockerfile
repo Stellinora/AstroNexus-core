@@ -48,6 +48,8 @@ COPY packages/reflect ./reflect
 COPY packages/memory ./memory
 # 编排：4 个 agent_* 工具 + 花名册 + 审批门，委派但不执行
 COPY packages/orchestrate ./orchestrate
+# 通信：device_probe / device_list 两个工具，靠 gateway 问、靠 workspace 定址
+COPY packages/communicator ./communicator
 # 工作区信任根：独立包，和 bundle 分开装，避免又挤成一个包
 COPY packages/workspace ./workspace
 COPY services/dsh/brand ./brand
@@ -65,6 +67,7 @@ RUN set -eux; \
     ln -sfn ../../reflect /opt/astronexus/node_modules/@astronexus/dsh-plugin-reflect; \
     ln -sfn ../../memory /opt/astronexus/node_modules/@astronexus/dsh-plugin-memory; \
     ln -sfn ../../orchestrate /opt/astronexus/node_modules/@astronexus/dsh-plugin-orchestrate; \
+    ln -sfn ../../communicator /opt/astronexus/node_modules/@astronexus/dsh-plugin-communicator; \
     node -e "const fs=require('fs');const p='/opt/astronexus/bundle/package.json';const d=JSON.parse(fs.readFileSync(p,'utf8'));delete d.dependencies;fs.writeFileSync(p,JSON.stringify(d,null,2)+'\\n');"; \
     node -e "import('/opt/astronexus/node_modules/@astronexus/dsh-domain/executor/protocol.ts').then(()=>console.log('domain 可解析'))" --experimental-strip-types
 
@@ -101,6 +104,8 @@ RUN set -eux; \
     dsh plugin --profile astronexus-web add /opt/astronexus/memory; \
     dsh plugin --profile astronexus add /opt/astronexus/orchestrate; \
     dsh plugin --profile astronexus-web add /opt/astronexus/orchestrate; \
+    dsh plugin --profile astronexus add /opt/astronexus/communicator; \
+    dsh plugin --profile astronexus-web add /opt/astronexus/communicator; \
     dsh --profile astronexus --dump-config > /opt/astronexus/composed-headless.yml; \
     dsh --profile astronexus-web --dump-config > /opt/astronexus/composed-web.yml; \
     grep -q 'headless-runner' /opt/astronexus/composed-headless.yml; \

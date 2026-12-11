@@ -658,6 +658,10 @@
       name: '@astronexus/dsh-plugin-gateway'
     - id: astronexus-orchestrate
       name: '@astronexus/dsh-plugin-orchestrate'
+    # 请求/响应的工具面：把「这个工作区目录还在吗」变成一次设备往返。
+    # 自己不碰传输也不碰存储，只用 gateway 的问与 workspace 的址。
+    - id: astronexus-communicator
+      name: '@astronexus/dsh-plugin-communicator'
     # 出站传输（ssh + ACP）暂不启用：只走反向连接，见 docs/21 与 ADR 0007 修订。
     # 代码在 gateway 包里（入站与出站同属一个连接层，见 docs/24），需要低延迟局域网
     # 场景时再挂这一行：

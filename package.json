@@ -10,7 +10,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --test --experimental-strip-types services/dsh/tests/plugin-wiring.test.ts packages/domain/tests/sqlite-migration.test.ts packages/memory/tests/boot.test.ts packages/memory/tests/contract.test.ts packages/memory/tests/sqlite.test.ts packages/memory/tests/plugin.test.js packages/reflect/tests/reflection.test.js services/dsh/bundle/tests/experience/contract.test.ts services/dsh/bundle/tests/experience/episode.test.ts services/dsh/bundle/tests/experience/inject.test.ts services/dsh/bundle/tests/experience/search-sync.test.ts services/dsh/bundle/tests/search/lexical.test.ts services/dsh/bundle/tests/executor/capabilities.test.ts services/dsh/bundle/tests/executor/task-store.test.ts services/dsh/bundle/tests/executor/registry.test.ts packages/orchestrate/tests/plugin.test.js services/dsh/bundle/tests/executor/protocol.test.ts packages/domain/tests/acp.test.ts packages/gateway/tests/gateway.test.js packages/gateway/tests/requests.test.js packages/gateway/tests/acp-transport.test.js services/dsh/bundle/tests/executor/failure.test.ts services/dsh/bundle/tests/executor/loop.test.js services/dsh/bundle/tests/executor/device-runner.test.js services/dsh/tests/profile-worker.test.ts services/dsh/tests/profile-no-deepseek.test.ts",
+    "test": "node --test --experimental-strip-types services/dsh/tests/plugin-wiring.test.ts packages/domain/tests/sqlite-migration.test.ts packages/memory/tests/boot.test.ts packages/memory/tests/contract.test.ts packages/memory/tests/sqlite.test.ts packages/memory/tests/plugin.test.js packages/reflect/tests/reflection.test.js services/dsh/bundle/tests/experience/contract.test.ts services/dsh/bundle/tests/experience/episode.test.ts services/dsh/bundle/tests/experience/inject.test.ts services/dsh/bundle/tests/experience/search-sync.test.ts services/dsh/bundle/tests/search/lexical.test.ts services/dsh/bundle/tests/executor/capabilities.test.ts services/dsh/bundle/tests/executor/task-store.test.ts services/dsh/bundle/tests/executor/registry.test.ts packages/orchestrate/tests/plugin.test.js services/dsh/bundle/tests/executor/protocol.test.ts packages/domain/tests/acp.test.ts packages/gateway/tests/gateway.test.js packages/gateway/tests/requests.test.js packages/gateway/tests/acp-transport.test.js services/dsh/bundle/tests/executor/failure.test.ts packages/communicator/tests/plugin.test.js services/dsh/bundle/tests/executor/loop.test.js services/dsh/bundle/tests/executor/device-runner.test.js services/dsh/tests/profile-worker.test.ts services/dsh/tests/profile-no-deepseek.test.ts",
     "guard": "depcruise services packages plugins mcp ops --config .dependency-cruiser.cjs --no-progress",
     "check": "pnpm run typecheck && pnpm run guard && pnpm run test && node packages/workspace/test/all.mjs"
   },
@@ -24,6 +24,7 @@
     "@astronexus/dsh-plugin-gateway": "workspace:*",
     "@astronexus/dsh-plugin-reflect": "workspace:*",
     "@astronexus/dsh-plugin-memory": "workspace:*",
-    "@astronexus/dsh-plugin-orchestrate": "workspace:*"
+    "@astronexus/dsh-plugin-orchestrate": "workspace:*",
+    "@astronexus/dsh-plugin-communicator": "workspace:*"
   }
 }

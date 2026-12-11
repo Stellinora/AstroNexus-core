@@ -30,6 +30,9 @@ export const GATEWAY_SERVICE = "astronexusGateway";
 /** The memory plugin's read-mostly handle, used to build delegation briefs. */
 export const MEMORY_SERVICE = "astronexusMemory";
 
+/** The workspace trust root: which directories a workspace may reach, on which device. */
+export const WORKSPACE_SERVICE = "astronexusWorkspaces";
+
 /** One request the gateway will put to a device and wait for. */
 export interface GatewayRequest {
   /** Device to ask; it must be online and granted `fs.read`. */
@@ -104,6 +107,65 @@ export interface MemoryService {
   searchSync(query: ExperienceSearchQuery): readonly ExperienceHit[];
 }
 
+/** One directory of a workspace, as the trust root records it. */
+export interface WorkspaceRoot {
+  readonly device: string;
+  readonly path: string;
+  readonly name?: string;
+  readonly role: string;
+  readonly mode: string;
+}
+
+/** A workspace as listed for a caller that only needs to know it exists. */
+export interface WorkspaceSummary {
+  readonly workspaceId: string;
+  readonly name: string;
+  readonly rootCount: number;
+}
+
+/**
+ * Picking one directory out of a workspace.
+ *
+ * `ok: false` is not an error: "this workspace has no root matching what you asked for" is a
+ * fact the caller must report as such (docs/25 §选目录确定性). The reasons stay separate so a
+ * tool can say "no such root" instead of "something failed".
+ */
+export type WorkspaceResolution =
+  | {
+      readonly ok: true;
+      readonly intent: "read" | "write";
+      readonly root: WorkspaceRoot;
+      readonly workspaceId: string;
+      readonly workspaceName: string;
+      /** More than one root matched: the pick is still deterministic, but worth reporting. */
+      readonly ambiguous: boolean;
+      readonly candidates: readonly string[];
+    }
+  | {
+      readonly ok: false;
+      readonly intent: "read" | "write";
+      readonly reason: string;
+      readonly candidates: readonly string[];
+    };
+
+/**
+ * What the workspace plugin provides. Read-only on purpose: a sibling must not write the trust
+ * root behind the plugin's back (that is what the workspace_* tools are for).
+ */
+export interface WorkspaceService {
+  /** Resolve one directory of one workspace by id, name or unique id prefix. */
+  resolve(
+    reference: string,
+    options?: {
+      readonly name?: string;
+      readonly device?: string;
+      readonly intent?: "read" | "write";
+    },
+  ): Promise<WorkspaceResolution>;
+  /** Every workspace in the trust root, for tools that list them. */
+  list(): Promise<readonly WorkspaceSummary[]>;
+}
+
 /** The shape a Cordis plugin context has for our purposes; a subset, not DSH's type. */
 interface ServiceContext {
   get?(service: string): unknown;
@@ -158,6 +220,22 @@ export function readMemoryService(ctx: unknown): MemoryService | undefined {
   const service = readOptional(ctx, MEMORY_SERVICE);
   if (service === undefined || service === null) return undefined;
   return service as MemoryService;
+}
+
+/**
+ * The workspace service, or a thrown error naming the missing dependency.
+ * @param ctx - plugin context.
+ * @returns the workspace trust root service.
+ * @throws when no workspace plugin is composed with this plugin.
+ */
+export function readWorkspaceService(ctx: unknown): WorkspaceService {
+  const service = readOptional(ctx, WORKSPACE_SERVICE);
+  if (service === undefined || service === null) {
+    throw new Error(
+      `this plugin requires the workspace service (${WORKSPACE_SERVICE}); compose @astronexus/dsh-plugin-workspace before it`,
+    );
+  }
+  return service as WorkspaceService;
 }
 
 /**
