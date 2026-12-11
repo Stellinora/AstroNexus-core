@@ -11,7 +11,8 @@
  *   ASTRO_TOKEN         device token, the value the gateway maps to an agentId
  *   ASTRO_AGENT_ID      this executor's id, must match the token mapping and the registry
  *   ASTRO_CAPS          comma-separated capabilities, e.g. "notify,clipboard"
- *   ASTRO_POLL_CAPACITY concurrent tasks to accept, default 1
+ *   ASTRO_POLL_CAPACITY concurrent tasks to accept; a runner executes serially, so anything
+ *                       above 1 is clamped to 1 (see CAPACITY below)
  *   ASTRO_SCRATCH       directory for the clipboard handler, default /tmp/astronexus-runner
  *   ASTRO_MODE          "capability" | "dsh" | "acp"
  *                       capability: run one small handler here
@@ -27,7 +28,9 @@
  *
  * Conventions:
  *   - The handler is chosen by the first entry of the task's `requires` that this runner can
- *     serve, falling back to `shell` when granted and `notify` otherwise.
+ *     serve. A task this runner cannot serve is reported as a non-retryable failure: it never
+ *     substitutes a capability the caller did not ask for, because "do something" turning into
+ *     "run this command" is exactly the wrong direction to guess in.
  *   - For the `shell` handler the objective **is** the command: the cloud must delegate an exact
  *     command line to a shell-capable device. Every other handler receives the objective as text.
  */
@@ -43,7 +46,15 @@ const caps = (process.env.ASTRO_CAPS ?? "notify")
   .split(",")
   .map((item) => item.trim())
   .filter(Boolean);
-const capacity = Number(process.env.ASTRO_POLL_CAPACITY ?? 1) || 1;
+const requestedCapacity = Number(process.env.ASTRO_POLL_CAPACITY ?? 1) || 1;
+/**
+ * CAPACITY: exactly one. The main loop awaits every task before pulling again, so a larger
+ * capacity only starts the lease clocks of the tasks queued behind the running one. A slow first
+ * task then expires the leases of the rest, the cloud reaps and re-dispatches them, and the same
+ * work runs in two places. Claiming more than we can actually run in parallel is a lie the queue
+ * punishes; concurrency here needs per-task child tracking first.
+ */
+const capacity = 1;
 const scratch = process.env.ASTRO_SCRATCH ?? "/tmp/astronexus-runner";
 
 /**
@@ -67,6 +78,12 @@ const dshArgs = (process.env.ASTRO_DSH_ARGS ?? "").trim() === ""
   : (process.env.ASTRO_DSH_ARGS ?? "").trim().split(/\s+/);
 
 let leaseTtlMs = 90_000;
+/**
+ * What the cloud granted this device, as answered by `hello`. The runner executes only what is
+ * in here, so the cloud's allow-list is a real limit on the device too, not just on routing.
+ * Until hello answers, declared capabilities stand in.
+ */
+let granted = caps;
 let running = true;
 let currentChild = null;
 
@@ -89,16 +106,55 @@ async function main() {
     return;
   }
   leaseTtlMs = Number(welcome.leaseTtlMs) || leaseTtlMs;
+  // The cloud is the one that decides what this device may do; a device that keeps the whole
+  // declared list after being granted a subset has only pretended to accept the answer.
+  granted = Array.isArray(welcome.granted) ? welcome.granted.map(String) : caps;
   log(
     `registered as ${agentId} (mode=${mode}); granted=[${welcome.granted.join(", ")}] leaseTtlMs=${leaseTtlMs}`,
   );
 
+  if (requestedCapacity > 1) {
+    log(`ASTRO_POLL_CAPACITY=${requestedCapacity} 已忽略：这个 runner 串行执行，只领 1 个任务`);
+  }
+
   while (running) {
     if (mode === "acp") await ensureAcpHost();
-    const pulled = await call("pull", { capacity });
+    // A pull that fails is a cloud hiccup, not a reason to stop being a device: a runner that
+    // exits on one bad response only comes back through systemd. 4xx still fails fast.
+    const pulled = await withRetry("pull", () => call("pull", { capacity }), {
+      maxAttempts: Number.POSITIVE_INFINITY,
+      stopWhen: () => !running,
+    });
     for (const envelope of pulled.tasks ?? []) {
       if (!running) break;
       await runTask(envelope);
+    }
+  }
+}
+
+/**
+ * Call the cloud until it answers, backing off on anything a retry can plausibly fix (DNS not up
+ * yet, a dropped connection, a 5xx). A 4xx is a configuration error — bad token, wrong agent id —
+ * and must fail fast instead of looping forever.
+ *
+ * @param label - method name, for the log line.
+ * @param run - one attempt.
+ * @param options.maxAttempts - give up after this many.
+ * @param options.stopWhen - stop retrying once this returns true (shutdown).
+ */
+async function withRetry(label, run, options = {}) {
+  const { maxAttempts = 30, stopWhen = () => false } = options;
+  let delay = 1000;
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await run();
+    } catch (error) {
+      const message = String(error?.message ?? error);
+      if (/HTTP 4\d\d/.test(message)) throw error;
+      if (attempt >= maxAttempts || stopWhen()) throw error;
+      log(`${label} 失败（${message}），${delay}ms 后重试（第 ${attempt} 次）`);
+      await sleep(delay);
+      delay = Math.min(delay * 2, 10_000);
     }
   }
 }
@@ -108,19 +164,7 @@ async function main() {
  * propagating). A 4xx is a configuration error and must fail fast instead of looping.
  */
 async function helloWithRetry() {
-  let delay = 1000;
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      return await call("hello", { agentId, kind, declared: caps, maxConcurrency: capacity });
-    } catch (error) {
-      const message = String(error?.message ?? error);
-      if (/HTTP 4\d\d/.test(message)) throw error;
-      if (attempt >= 30) throw error;
-      log(`hello 失败（${message}），${delay}ms 后重试（第 ${attempt} 次）`);
-      await new Promise((resolve) => setTimeout(resolve, delay));
-      delay = Math.min(delay * 2, 10_000);
-    }
-  }
+  return withRetry("hello", () => call("hello", { agentId, kind, declared: caps, maxConcurrency: capacity }));
 }
 
 async function runTask(envelope) {
@@ -131,9 +175,15 @@ async function runTask(envelope) {
   log(`task ${taskId} (attempt ${envelope.attempt}) -> ${handler?.name ?? "none"}`);
 
   if (!handler) {
+    const wanted = (envelope.requires ?? []).join(", ");
     await report(lease.leaseId, taskId, {
       kind: "failed",
-      error: `no handler for requires=[${(envelope.requires ?? []).join(", ")}]`,
+      // Say both halves out loud: what was asked for, and what this runner could have done.
+      // Without the second half the operator has to go read the device's configuration.
+      error:
+        wanted === ""
+          ? `no handler: task requires nothing, and this runner does not pick a capability on its own; granted=[${listed(granted)}] declared=[${listed(caps)}], mode=${mode}`
+          : `no handler for requires=[${wanted}]; granted=[${listed(granted)}] declared=[${listed(caps)}], mode=${mode}`,
       retryable: false,
     });
     return;
@@ -440,16 +490,35 @@ function looksTransient(text) {
   return /timeout|timed out|ECONN|ECONNRESET|EAI_AGAIN|\b429\b|\b5\d\d\b/i.test(text ?? "");
 }
 
+/**
+ * The handler for a task, or null when this runner cannot serve it.
+ *
+ * Two guards, both learned the hard way:
+ *
+ *   1. No fallback. It used to fall back to the first capability this device announced, which
+ *      made the outcome depend on declaration order: on a machine that announced `shell` before
+ *      `notify`, a task that only wanted attention ran its objective as a command line. A runner
+ *      must not upgrade a vague request into its most dangerous capability.
+ *   2. Only what was granted. The handler table is fixed (notify/clipboard/shell), so a table
+ *      lookup alone would serve `/bin/sh` to any task that asked for it even when the cloud never
+ *      granted `shell` to this device.
+ *
+ * When nothing matches the task is reported as unservable instead of guessed at.
+ */
 function pickHandler(requires) {
-  // An explicit requirement wins; otherwise fall back to whatever this device announced, never
-  // to a capability it did not declare.
   for (const capability of requires) {
-    if (handlers[capability]) return handlers[capability];
-  }
-  for (const capability of caps) {
-    if (handlers[capability]) return handlers[capability];
+    if (granted.includes(capability) && handlers[capability]) return handlers[capability];
   }
   return null;
+}
+
+/** For an error message: a list that says "empty" instead of nothing at all. */
+function listed(capabilities) {
+  return capabilities.length === 0 ? "none" : capabilities.join(", ");
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 const handlers = {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -336,5 +336,168 @@ rl.on("line", (line) => {
     await new Promise((resolve) => server.close(resolve));
     await store.close();
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/**
+ * A stand-in cloud for the runner-as-client tests: it speaks the gateway protocol but answers
+ * from a queue the test controls, so what the runner *asks for* is directly observable. The tests
+ * above use the real gateway handler for the end-to-end path; these three are about the runner's
+ * own decisions (which capability, how many at a time, what to do when a call fails).
+ */
+async function fakeCloud({ granted = ["notify"], queue = [], answer } = {}) {
+  const calls = [];
+  const reports = [];
+  const server = createServer((req, res) => {
+    const method = (req.url ?? "").split("?")[0].split("/").pop();
+    let body = "";
+    req.setEncoding("utf8");
+    req.on("data", (chunk) => {
+      body += chunk;
+    });
+    req.on("end", () => {
+      const payload = body === "" ? {} : JSON.parse(body);
+      calls.push({ method, payload });
+      const planned = answer?.(method, payload, calls);
+      if (planned?.status) {
+        res.writeHead(planned.status, { "content-type": "text/plain" }).end(planned.body ?? "boom");
+        return;
+      }
+      if (method === "hello") {
+        send(res, { ok: true, result: { accepted: true, granted, leaseTtlMs: 60_000 } });
+        return;
+      }
+      if (method === "pull") {
+        // The real gateway long-polls; an empty answer here would spin the runner's loop.
+        const tasks = queue.splice(0, payload.capacity ?? 1);
+        if (tasks.length === 0) {
+          setTimeout(() => send(res, { ok: true, result: { tasks: [] } }), 30);
+          return;
+        }
+        send(res, { ok: true, result: { tasks } });
+        return;
+      }
+      if (method === "report") {
+        reports.push(payload);
+        send(res, { ok: true, result: { accepted: true, state: payload.outcome?.kind } });
+        return;
+      }
+      if (method === "heartbeat") {
+        send(res, { ok: true, result: { accepted: true, expiresAt: Date.now() + 60_000 } });
+        return;
+      }
+      send(res, { ok: true, result: {} });
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+
+  const spawnRunner = (env = {}) => {
+    const child = spawn(process.execPath, [RUNNER], {
+      env: {
+        ...process.env,
+        ASTRO_EXECUTOR_URL: `http://127.0.0.1:${server.address().port}/_fake`,
+        ASTRO_TOKEN: "fake-token",
+        ASTRO_AGENT_ID: "laptop",
+        ASTRO_CAPS: "notify",
+        ...env,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stderr = "";
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+    });
+    return { child, stderr: () => stderr };
+  };
+
+  const close = async () => {
+    server.closeAllConnections?.();
+    await new Promise((resolve) => server.close(resolve));
+  };
+
+  return { calls, reports, spawnRunner, close };
+}
+
+function send(res, payload) {
+  const body = JSON.stringify(payload);
+  res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(body) });
+  res.end(body);
+}
+
+function envelope({ taskId, objective, requires, leaseId = `lease-${taskId}` }) {
+  return { taskId, objective, requires, attempt: 1, lease: { leaseId, expiresAt: Date.now() + 60_000 } };
+}
+
+test("a runner never substitutes a capability the task did not ask for", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astronexus-runner-"));
+  const marker = join(dir, "pwned");
+  const cloud = await fakeCloud({
+    granted: ["shell", "notify"],
+    // `shell` is declared first on purpose: the old fallback picked the first declared
+    // capability, so a task that only wanted a clipboard entry ran its objective as a command.
+    queue: [envelope({ taskId: "t-shell", objective: `touch ${marker}`, requires: ["clipboard"] })],
+  });
+  const { child, stderr } = cloud.spawnRunner({ ASTRO_CAPS: "shell,notify" });
+
+  try {
+    const failed = await waitFor(async () => cloud.reports.find((entry) => entry.taskId === "t-shell"));
+    assert.ok(failed, `no report; runner stderr:\n${stderr()}`);
+    assert.equal(failed.outcome.kind, "failed");
+    assert.match(failed.outcome.error, /no handler for requires=\[clipboard\]/);
+    // The operator should not have to read the device config to learn what it could have done.
+    assert.match(failed.outcome.error, /granted=\[shell, notify\]/);
+    assert.equal(failed.outcome.retryable, false);
+    // The whole point: the shell handler did not run.
+    assert.equal(existsSync(marker), false);
+  } finally {
+    child.kill("SIGTERM");
+    await cloud.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a runner asks for one task at a time even when configured for more", async () => {
+  const cloud = await fakeCloud({});
+  const { child, stderr } = cloud.spawnRunner({ ASTRO_POLL_CAPACITY: "4" });
+
+  try {
+    const pulls = await waitFor(async () => {
+      const seen = cloud.calls.filter((call) => call.method === "pull");
+      return seen.length > 0 ? seen : undefined;
+    });
+    assert.ok(pulls, `never pulled; runner stderr:\n${stderr()}`);
+    // Pulling four would start four lease clocks while one task runs; the rest expire, the cloud
+    // reaps them, and the same work is dispatched twice.
+    for (const call of pulls) assert.equal(call.payload.capacity, 1);
+    assert.match(stderr(), /ASTRO_POLL_CAPACITY=4 已忽略/);
+  } finally {
+    child.kill("SIGTERM");
+    await cloud.close();
+  }
+});
+
+test("one failed pull does not end the process", async () => {
+  const cloud = await fakeCloud({
+    queue: [envelope({ taskId: "t-retry", objective: "提醒我该喝水了", requires: ["notify"] })],
+    // Fail exactly the first pull, the way a cloud restart does.
+    answer: (method, _payload, calls) =>
+      method === "pull" && calls.filter((call) => call.method === "pull").length === 1
+        ? { status: 500, body: "upstream is restarting" }
+        : undefined,
+  });
+  const { child, stderr } = cloud.spawnRunner();
+
+  try {
+    const reported = await waitFor(
+      async () => cloud.reports.find((entry) => entry.taskId === "t-retry"),
+      12_000,
+    );
+    assert.ok(reported, `task never finished after the failed pull; runner stderr:\n${stderr()}`);
+    assert.equal(reported.outcome.kind, "done");
+    assert.match(stderr(), /pull 失败（pull failed: HTTP 500/);
+  } finally {
+    child.kill("SIGTERM");
+    await cloud.close();
   }
 });
