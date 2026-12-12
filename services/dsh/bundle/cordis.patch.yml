@@ -662,11 +662,8 @@
     # 自己不碰传输也不碰存储，只用 gateway 的问与 workspace 的址。
     - id: astronexus-communicator
       name: '@astronexus/dsh-plugin-communicator'
-    # 出站传输（ssh + ACP）暂不启用：只走反向连接，见 docs/21 与 ADR 0007 修订。
-    # 代码在 gateway 包里（入站与出站同属一个连接层，见 docs/24），需要低延迟局域网
-    # 场景时再挂这一行：
-    # - id: astronexus-executor-acp
-    #   name: '@astronexus/dsh-plugin-gateway/acp'
+    # 出站传输（ssh + ACP）已删除：只保留反向长轮询一条通道（ADR 0007 修订，2026-12-12）。
+    # 功能上没有任何东西依赖"云端主动连进设备"；设备一律自己拨出。
 
 # ============================================================================
 # 去 DeepSeek 化（2026-12）：本部署不使用 DeepSeek 的托管服务，

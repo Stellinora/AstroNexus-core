@@ -9,8 +9,7 @@
 #   ... --run      前台直接跑一次（调试用）
 #   ... --uninstall 移除 profile、runner 与 unit
 #
-#   ASTRO_MODEL_PATCH=ops/providers/opencode-go-acp.yml   # 可选：给执行器换模型路由
-#                                                          （acp 模式要用带 acp 行的那个）
+#   ASTRO_MODEL_PATCH=ops/providers/opencode-go.yml       # 可选：给执行器换模型路由
 #
 # 前置：Node >= 24；`dsh --version` 必须是 0.2.1-rc.2（与云端冻结版本一致）。
 # 执行器**不需要**装 AstroNexus bundle，也**不需要** Docker。
@@ -20,8 +19,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DSH_HOME_DIR="${DSH_HOME:-$HOME/.dsh}"
 SHARE="${ASTRO_SHARE:-$HOME/.local/share/astronexus}"
 PROFILE="${ASTRO_DSH_PROFILE:-worker}"
-ACP_PROFILE="${ASTRO_ACP_PROFILE:-worker-acp}"
-MODE="${ASTRO_MODE:-acp}"
+MODE="${ASTRO_MODE:-dsh}"
 CAPS="${ASTRO_CAPS:-shell,fs.write,git}"
 WORKDIR="${ASTRO_CWD:-$HOME}"
 EXPECTED_DSH="${EXPECTED_DSH:-0.2.1-rc.2}"
@@ -49,20 +47,17 @@ FOUND_DSH="$(dsh --version)"
 [ -n "${ASTRO_AGENT_ID:-}" ] || die "需要 ASTRO_AGENT_ID（必须与云端 registry 里的 agentId 一致）"
 
 # ---------- 2. worker profile ----------
-# 两个 profile 都装：worker 用于「每任务起一次」，worker-acp 用于常驻热启动。
-mkdir -p "$DSH_HOME_DIR/profiles/$PROFILE" "$DSH_HOME_DIR/profiles/$ACP_PROFILE"
+# 只装 worker（每任务起一次 dsh）。常驻 acp 宿主那条通道已删除（ADR 0007 修订）。
+mkdir -p "$DSH_HOME_DIR/profiles/$PROFILE"
 cp -R "$ROOT/services/dsh/profile-worker/." "$DSH_HOME_DIR/profiles/$PROFILE/"
-cp -R "$ROOT/services/dsh/profile-worker-acp/." "$DSH_HOME_DIR/profiles/$ACP_PROFILE/"
-log "写入 profile $PROFILE 与 $ACP_PROFILE"
+log "写入 profile $PROFILE"
 
-for p in "$PROFILE" "$ACP_PROFILE"; do
-  WARN="$(DSH_HOME="$DSH_HOME_DIR" dsh --profile "$p" --dump-config 2>&1 >/dev/null || true)"
-  if [ -n "$WARN" ]; then
-    printf '%s\n' "$WARN" | head -5
-    die "profile $p 组合有警告，先修再装"
-  fi
-done
-log "两个 profile 组合均 0 警告"
+WARN="$(DSH_HOME="$DSH_HOME_DIR" dsh --profile "$PROFILE" --dump-config 2>&1 >/dev/null || true)"
+if [ -n "$WARN" ]; then
+  printf '%s\n' "$WARN" | head -5
+  die "profile $PROFILE 组合有警告，先修再装"
+fi
+log "profile 组合 0 警告"
 
 # ---------- 3. runner ----------
 mkdir -p "$SHARE"
@@ -74,15 +69,13 @@ ASTRO_AGENT_ID=$ASTRO_AGENT_ID
 ASTRO_CAPS=$CAPS
 ASTRO_MODE=$MODE
 ASTRO_DSH_PROFILE=$PROFILE
-ASTRO_ACP_PROFILE=$ACP_PROFILE
 ASTRO_CWD=$WORKDIR
 DSH_HOME=$DSH_HOME_DIR
 ENV
-# 执行器的模型路由单独放一个覆盖文件，installer 只负责把它接进 ACP 宿主。
+# 执行器的模型路由单独放一个覆盖文件，installer 把它接进每次 dsh 启动参数。
 if [ -n "${ASTRO_MODEL_PATCH:-}" ]; then
   cp "$ASTRO_MODEL_PATCH" "$SHARE/model.yml"
-  printf 'ASTRO_ACP_COMMAND=%s --profile %s --patch %s\n' \
-    "$(command -v dsh)" "$ACP_PROFILE" "$SHARE/model.yml" >>"$SHARE/env"
+  printf 'ASTRO_DSH_ARGS=--patch %s\n' "$SHARE/model.yml" >>"$SHARE/env"
   log "模型路由覆盖：$SHARE/model.yml"
 fi
 chmod 600 "$SHARE/env"
@@ -123,4 +116,4 @@ log "完成。下一步："
 log "  1) 给执行器模型凭据：export DEEPSEEK_API_KEY=...   或写入 $DSH_HOME_DIR/.credentials.yaml"
 log "  2) 启动：systemctl --user start astronexus-runner   （无 systemd 用上面的前台命令）"
 log "  3) 云端确认：agent_list 应看到 $ASTRO_AGENT_ID 为 online"
-log "  模式：$MODE（acp = 常驻热启动；dsh = 每任务起一次；capability = 只跑本机小动作）"
+log "  模式：$MODE（dsh = 每任务起一次；capability = 只跑本机小动作）"

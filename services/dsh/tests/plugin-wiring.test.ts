@@ -36,7 +36,6 @@ const PATCH_FILES = [
   "services/dsh/profile/cordis.patch.yml",
   "services/dsh/profile-web/cordis.patch.yml",
   "services/dsh/profile-worker/cordis.patch.yml",
-  "services/dsh/profile-worker-acp/cordis.patch.yml",
 ];
 
 interface Row {

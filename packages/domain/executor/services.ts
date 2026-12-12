@@ -6,8 +6,9 @@
  * the name is a bare string in two places, and when one side is renamed or removed nothing fails
  * loudly. It just never activates.
  *
- * This repository has already paid for that: `executor/acp` still injects `astronexus`, a service
- * nobody provides any more, so it would silently never mount if it were switched on. So the names
+ * This repository has already paid for that: a transport entry once injected `astronexus` long
+ * after that service had moved, so it would silently never have mounted if it were switched on.
+ * So the names
  * live here, once, as constants, and the reading side goes through a typed accessor:
  *
  *   - the providing plugin passes `GATEWAY_SERVICE` to `ctx.provide`;

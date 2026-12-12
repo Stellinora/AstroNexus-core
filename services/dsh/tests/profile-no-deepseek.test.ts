@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-const profiles = ["bundle", "profile-worker", "profile-worker-acp"] as const;
+const profiles = ["bundle", "profile-worker"] as const;
 
 /**
  * This deployment does not use DeepSeek's hosted service. Every row that logs into DeepSeek,

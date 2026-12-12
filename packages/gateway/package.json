@@ -6,8 +6,7 @@
   "description": "Device gateway: one connection layer for every device-cloud link. Owns the device registry, the task queue, and the inbound protocol.",
   "exports": {
     ".": "./index.js",
-    "./requests": "./requests.js",
-    "./acp": "./acp/index.js"
+    "./requests": "./requests.js"
   },
   "dependencies": {
     "@astronexus/dsh-domain": "workspace:*"

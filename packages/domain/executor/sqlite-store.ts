@@ -160,7 +160,7 @@ export interface SqliteTaskStoreOptions {
  * SQLite task store: the single writer of task state.
  *
  * Transactions use `BEGIN IMMEDIATE` because every write path here races another writer —
- * the reaper, the device pull, and the ACP drain all touch the same rows.
+ * the reaper and the device pull all touch the same rows.
  */
 export class SqliteTaskStore implements TaskStore {
   readonly #db: DatabaseSync;

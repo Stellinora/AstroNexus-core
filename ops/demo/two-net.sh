@@ -106,21 +106,22 @@ docker run -d --name "$EXEC" --network "$EXEC_NET" \
   -e ASTRO_TOKEN="$TOKEN" \
   -e ASTRO_AGENT_ID="$AGENT" \
   -e ASTRO_CAPS="shell,fs.write" \
-  -e ASTRO_MODE=acp \
-  -e ASTRO_ACP_COMMAND="dsh --profile worker-acp --patch /tmp/llm.yml" \
+  -e ASTRO_MODE=dsh \
+  -e ASTRO_DSH_PROFILE=worker \
+  -e ASTRO_DSH_ARGS="--patch /tmp/llm.yml" \
   -e ASTRO_CWD=/tmp/work \
   -e DEEPSEEK_API_KEY=sk-two-net-not-a-real-key \
   --entrypoint sh "$IMAGE" -c '
 set -e
 mkdir -p "$DSH_HOME/profiles" /tmp/work
-cp -R /opt/astronexus/profile-worker-acp "$DSH_HOME/profiles/worker-acp"
+cp -R /opt/astronexus/profile-worker "$DSH_HOME/profiles/worker"
 printf "%s\n" "- id: llm-deepseek" "  config:" "    baseURL: http://'"$FAKE"':8077" > /tmp/llm.yml
 exec node /opt/astronexus/bundle/src/executor/device-runner/runner.mjs
 ' >/dev/null
 log "执行器：$EXEC（仅 $EXEC_NET，通过 http://$CLOUD:3080 访问云端）"
 
 for _ in $(seq 1 40); do
-  docker logs "$EXEC" 2>&1 | grep -q "ACP 宿主就绪\|registered as" && break
+  docker logs "$EXEC" 2>&1 | grep -q "registered as" && break
   sleep 1
 done
 docker logs "$EXEC" 2>&1 | sed 's/^/  exec | /' | tail -3

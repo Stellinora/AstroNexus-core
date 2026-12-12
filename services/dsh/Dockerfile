@@ -35,8 +35,8 @@ WORKDIR /opt/astronexus
 COPY services/dsh/profile ./profile
 COPY services/dsh/profile-web ./profile-web
 # 执行器 profile 也进镜像：同一份镜像可以当云端，也可以当执行器（runner 在 bundle 里）。
+# 只有 worker（每任务起一次 dsh）：常驻 acp 宿主那条通道已删除（ADR 0007 修订）。
 COPY services/dsh/profile-worker ./profile-worker
-COPY services/dsh/profile-worker-acp ./profile-worker-acp
 COPY services/dsh/bundle ./bundle
 # domain 是共享的纯逻辑层（memory / experience / episode / executor 的契约与存储实现），
 # 被四个插件包共用，所以单独成包（docs/24）。

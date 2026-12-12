@@ -2,7 +2,7 @@
  * Executor framework contract: agent registry, task queue, leases, and capability routing.
  *
  * DSH-free on purpose (see docs/15 §3): the queue is the only abstraction the orchestrator
- * knows. A PC runs `dsh --profile acp` over ssh; a phone runs a capability-scoped runner over a
+ * knows. A PC runs `dsh --profile worker` per task; a phone runs a capability-scoped runner over
  * reverse connection. Both are just consumers of the same queue, so neither kind needs a branch
  * in the orchestration layer.
  *
@@ -281,7 +281,7 @@ export interface TaskStore {
 
 /**
  * Transport-agnostic executor protocol. Both backends implement these five calls; only the
- * framing differs (ACP over ssh for `dsh`, JSON frames over a reverse socket for `device`).
+ * framing differs (a spawned `dsh` per task for `dsh`, JSON frames over a reverse socket for `device`).
  */
 export interface ExecutorClient {
   hello(hello: ExecutorHello): Promise<ExecutorWelcome>;

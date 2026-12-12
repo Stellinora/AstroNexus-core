@@ -14,11 +14,10 @@
  *   ASTRO_POLL_CAPACITY concurrent tasks to accept; a runner executes serially, so anything
  *                       above 1 is clamped to 1 (see CAPACITY below)
  *   ASTRO_SCRATCH       directory for the clipboard handler, default /tmp/astronexus-runner
- *   ASTRO_MODE          "capability" | "dsh" | "acp"
- *                       capability: run one small handler here
- *                       dsh:  spawn `dsh --profile <worker>` per task (cold start, simplest)
- *                       acp:  keep one `dsh --profile <worker-acp>` resident and drive it over
- *                             ACP (warm start, still no plugin installed on this machine)
+ *   ASTRO_MODE          "capability" | "dsh"
+ *                       capability: run one small handler here (notify / clipboard / shell)
+ *                       dsh:  spawn `dsh --profile <worker>` per task
+ *   出站 ACP 与常驻 acp 宿主已于 2026-12-12 删除：只保留反向长轮询这一条通道（ADR 0007 修订）。
  *   ASTRO_DSH_COMMAND   dsh executable for dsh mode, default "dsh"
  *   ASTRO_DSH_PROFILE   profile for dsh mode, default "worker". The profile decides the app:
  *                       with `--profile`, a bare "headless" word is NOT an app selector — it would
@@ -60,15 +59,15 @@ const scratch = process.env.ASTRO_SCRATCH ?? "/tmp/astronexus-runner";
 /**
  * `capability` runs one small handler here. `dsh` runs a local DeepSeek Harness session and
  * reports its answer: that is how a machine without a domain takes part without any inbound
- * reachability. The cloud never holds this run's tool loop, which is why this mode is the
- * reverse-only default rather than the ACP transport.
+ * reachability. The cloud never holds this run's tool loop: the device runs the whole brief
+ * and reports the answer, which is what keeps the reverse channel the only transport.
  */
 const mode = process.env.ASTRO_MODE ?? "capability";
-const acpProfile = process.env.ASTRO_ACP_PROFILE ?? "worker-acp";
-const acpCommand = (process.env.ASTRO_ACP_COMMAND ?? "").trim() === ""
-  ? null
-  : (process.env.ASTRO_ACP_COMMAND ?? "").trim().split(/\s+/);
-/** Only a capability runner is a `device`; both harness modes are `dsh` hosts and must say so. */
+if (mode !== "capability" && mode !== "dsh") {
+  console.error(`[runner] ASTRO_MODE must be "capability" or "dsh", got "${mode}"`);
+  process.exit(2);
+}
+/** Only a capability runner is a `device`; a harness runner is a `dsh` host and must say so. */
 const kind = mode === "capability" ? "device" : "dsh";
 const dshCommand = process.env.ASTRO_DSH_COMMAND ?? "dsh";
 const dshProfile = process.env.ASTRO_DSH_PROFILE ?? "worker";
@@ -92,7 +91,6 @@ process.on("SIGTERM", () => stop("SIGTERM"));
 
 function stop(signal) {
   if (!running) return;
-  if (acpHost) acpHost.close();
   running = false;
   log(`${signal}: stopping after the current task; leases expire on their own`);
   if (currentChild) currentChild.kill("SIGTERM");
@@ -118,7 +116,6 @@ async function main() {
   }
 
   while (running) {
-    if (mode === "acp") await ensureAcpHost();
     // A pull that fails is a cloud hiccup, not a reason to stop being a device: a runner that
     // exits on one bad response only comes back through systemd. 4xx still fails fast.
     const pulled = await withRetry("pull", () => call("pull", { capacity }), {
@@ -182,7 +179,6 @@ async function runTask(envelope) {
     });
     return;
   }
-  if (mode === "acp") return runAcpTask(envelope);
   if (mode === "dsh") return runDshTask(envelope);
   const { taskId, lease } = envelope;
   const handler = pickHandler(envelope.requires ?? []);
@@ -267,209 +263,6 @@ async function runDshTask(envelope) {
     });
   } finally {
     clearInterval(beat);
-  }
-}
-
-// ---------------------------------------------------------------------------
-// 常驻 ACP 宿主：一台机器只起一次 dsh，任务之间不重启进程。
-// 协议是最小 ACP（initialize / session/new / session/prompt / session/cancel）。
-// ---------------------------------------------------------------------------
-
-let acpHost = null;
-
-async function ensureAcpHost() {
-  if (acpHost && !acpHost.dead) return acpHost;
-  if (acpHost && acpHost.dead) {
-    log("ACP 宿主已退出，重启中");
-    acpHost = null;
-  }
-  acpHost = startAcpHost();
-  await acpHost.request("initialize", {
-    protocolVersion: 1,
-    clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } },
-  });
-  log(`ACP 宿主就绪：dsh --profile ${acpProfile}`);
-  return acpHost;
-}
-
-function startAcpHost() {
-  const [command, ...args] = acpCommand ?? [dshCommand, "--profile", acpProfile, ...dshArgs];
-  const child = spawn(command, args, {
-    cwd: dshCwd,
-    stdio: ["pipe", "pipe", "pipe"],
-  });
-  const pending = new Map();
-  const inflight = new Set();
-  let nextId = 1;
-  let buffer = "";
-  let closed = false;
-  const host = { dead: false, onUpdate: null };
-
-  child.stdout.setEncoding("utf8");
-  child.stdout.on("data", (chunk) => {
-    buffer += chunk;
-    let at;
-    while ((at = buffer.indexOf("\n")) >= 0) {
-      const line = buffer.slice(0, at);
-      buffer = buffer.slice(at + 1);
-      handle(line);
-    }
-  });
-  child.stderr.setEncoding("utf8");
-  child.stderr.on("data", (chunk) => log("dsh:", String(chunk).trim().slice(0, 300)));
-  child.on("exit", (code) => {
-    closed = true;
-    host.dead = true;
-    for (const entry of pending.values()) entry.reject(new Error(`acp host exited with ${code ?? "signal"}`));
-    pending.clear();
-  });
-
-  function write(line) {
-    if (closed) return;
-    try { child.stdin.write(line); } catch { /* exit handler settles pending */ }
-  }
-
-  function handle(line) {
-    const text = line.trim();
-    if (text === "" || text[0] !== "{") return;
-    let message;
-    try { message = JSON.parse(text); } catch { return; }
-
-    if (message.id !== undefined && message.id !== null) {
-      if (typeof message.method === "string") {
-        // 服务端发来的请求：权限一律拒绝（没人在现场），其余明确报不支持。
-        if (message.method === "session/request_permission") {
-          write(frame({ jsonrpc: "2.0", id: message.id, result: { outcome: { outcome: "cancelled" } } }));
-          return;
-        }
-        write(frame({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: `unsupported: ${message.method}` } }));
-        return;
-      }
-      const entry = pending.get(Number(message.id));
-      if (!entry) return;
-      pending.delete(Number(message.id));
-      if (message.error) entry.reject(new Error(message.error.message ?? "acp error"));
-      else entry.resolve(message.result);
-      return;
-    }
-    if (message.method === "session/update") {
-      const pendingUpdate = Promise.resolve(host.onUpdate?.(message.params)).catch(() => {});
-      inflight.add(pendingUpdate);
-      void pendingUpdate.finally(() => inflight.delete(pendingUpdate));
-    }
-  }
-
-  host.request = (method, params) => {
-    if (closed) return Promise.reject(new Error("acp host is not running"));
-    const id = nextId++;
-    return new Promise((resolve, reject) => {
-      pending.set(id, { resolve, reject });
-      write(frame({ jsonrpc: "2.0", id, method, params }));
-    });
-  };
-  host.notify = (method, params) => write(frame({ jsonrpc: "2.0", method, params }));
-  host.settle = async () => {
-    while (inflight.size > 0) await Promise.allSettled([...inflight]);
-  };
-  host.close = () => {
-    closed = true;
-    for (const entry of pending.values()) entry.reject(new Error("acp host closed"));
-    pending.clear();
-    try { child.stdin.end(); child.kill(); } catch { /* already gone */ }
-  };
-  return host;
-}
-
-function frame(value) {
-  return `${JSON.stringify(value)}\n`;
-}
-
-function promptText(params) {
-  const content = params?.update?.content;
-  if (content && typeof content.text === "string") return content.text;
-  if (typeof params?.update?.text === "string") return params.update.text;
-  return "";
-}
-
-async function runAcpTask(envelope) {
-  const { taskId, lease } = envelope;
-  const host = await ensureAcpHost();
-  let seq = 0;
-  let cancelled = false;
-  let sessionId;
-
-  host.onUpdate = async (params) => {
-    const update = params?.update ?? {};
-    const kindOf = typeof update.sessionUpdate === "string" ? update.sessionUpdate : "";
-    const text = promptText(params).slice(0, 4000);
-    const mapped =
-      kindOf === "agent_message_chunk" ? "message"
-      : kindOf === "agent_thought_chunk" ? "log"
-      : kindOf === "tool_call" || kindOf === "tool_call_update" ? "tool-call"
-      : kindOf === "plan" || kindOf === "plan_update" ? "progress"
-      : undefined;
-    if (!mapped) return;
-    seq += 1;
-    await call("event", {
-      taskId,
-      leaseId: lease.leaseId,
-      seq,
-      at: Date.now(),
-      kind: mapped,
-      payload: { update: kindOf, ...(text ? { text } : {}) },
-    }).catch((error) => log(`event dropped: ${error.message}`));
-    if (kindOf === "agent_message_chunk" && text.length >= 20) {
-      await call("log", {
-        taskId,
-        leaseId: lease.leaseId,
-        at: Date.now(),
-        kind: "progress",
-        text: text.slice(0, 300),
-      }).catch(() => {});
-    }
-  };
-
-  const beat = setInterval(() => {
-    void call("heartbeat", { leaseId: lease.leaseId }).catch((error) => {
-      cancelled = true;
-      log(`lease lost: ${error.message}`);
-      if (sessionId) host.notify("session/cancel", { sessionId });
-    });
-  }, Math.max(1000, Math.floor(leaseTtlMs / 3)));
-  beat.unref?.();
-
-  try {
-    const created = await host.request("session/new", { cwd: dshCwd, mcpServers: [] });
-    sessionId = typeof created?.sessionId === "string" ? created.sessionId : undefined;
-    if (!sessionId) throw new Error("session/new returned no sessionId");
-
-    const result = await host.request("session/prompt", {
-      sessionId,
-      prompt: [{ type: "text", text: envelope.objective }],
-    });
-    // 少数实现会把最后几个 session/update 排在 prompt 结果之后，给它们一个很短的窗口，
-    // 否则这些事件会因为租约已释放而被云端拒收。
-    await host.settle();
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    await host.settle();
-    if (!cancelled) {
-      const stop = typeof result?.stopReason === "string" ? result.stopReason : "end_turn";
-      await report(lease.leaseId, taskId, { kind: "done", summary: `stop: ${stop}`, exitCode: 0 });
-    }
-  } catch (error) {
-    await host.settle().catch(() => {});
-    if (sessionId) host.notify("session/cancel", { sessionId });
-    const message = String(error?.message ?? error);
-    if (!cancelled) {
-      await report(lease.leaseId, taskId, {
-        kind: "failed",
-        error: message.slice(0, 900),
-        retryable: looksTransient(message),
-      });
-    }
-  } finally {
-    clearInterval(beat);
-    host.onUpdate = null;
   }
 }
 

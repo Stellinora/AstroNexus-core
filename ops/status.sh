@@ -29,7 +29,7 @@ fi
 
 bold ""
 bold "本地执行器进程"
-for pattern in "device-runner/runner.mjs" "profile worker-acp"; do
+for pattern in "device-runner/runner.mjs" "profiles/worker"; do
   pids="$(pgrep -f "$pattern" 2>/dev/null | tr '\n' ' ')"
   printf '  %-22s %s\n' "$pattern" "${pids:-（未运行）}"
 done
